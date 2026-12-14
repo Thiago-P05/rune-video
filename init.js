@@ -27,11 +27,12 @@ module.exports=plugin.defineWindow(ctx=>{
   }
   ctx.AddCommand({id,title:"Abrir "+title,slash:{name:id},run:()=>layout.OpenPanel(id)});
   if(!ctx.AddMcpTool({name:"review_"+id,description,inputSchema,call(args,p){
-    if(!p || !matches(p)) throw Error("Abrí el chat local del proyecto en Rune.");
+    if(!p || !p.sessionId || !p.directory) throw Error("Falta la sesión o carpeta de la llamada.");
+    if(!matches(p)) throw Error("Seleccioná el chat local de origen o usá Cargar del proyecto con .rune-review/"+p.sessionId+"/"+id+".json");
     const data=feature.validate(args,path);
     store.Set(p.sessionId,{dir:norm(p.directory),data});
     clear();
-    layout.OpenPanel(id);
+    layout.OpenPanel(id,{sessionId:p.sessionId});
     signal.Fire();
     return {ok:true,panel:id,count:data.frames?data.frames.length:1};
   }})) throw Error("No se pudo registrar review_"+id);
@@ -44,17 +45,43 @@ module.exports=plugin.defineWindow(ctx=>{
     const owner=active;
     const valid=()=>owner===active && matches(p) && store.Version()===version &&
       layout.PanelState(id,p.sessionId)==="visible";
+    const source=".rune-review/"+p.sessionId+"/"+id+".json";
+    async function load(){
+      if(!valid() || owner.busy || !/^ses_[a-zA-Z0-9_-]+$/.test(p.sessionId)) return;
+      owner.busy=true;
+      owner.error="";
+      signal.Fire();
+      try {
+        const result=await get("Workspace").ReadFileAsync(source);
+        if(!valid()) return;
+        if(result.error || !result.text) throw Error("No se encontró "+source);
+        if(result.text.length>200000) throw Error("Archivo demasiado grande");
+        const data=feature.validate(JSON.parse(result.text.replace(/^\uFEFF/,"")),path);
+        if(!valid()) return;
+        store.Set(p.sessionId,{dir:norm(p.directory),data});
+        clear();
+      } catch(e) {
+        owner.error=String(e);
+      } finally {
+        owner.busy=false;
+        signal.Fire();
+      }
+    }
     function cite(label,body){
       if(!valid()) return;
       get("Composer").AttachQuote({source:title,label,text:body,focus:true});
       last=label;
       signal.Fire();
     }
-    const w=Math.max(100,p.width-32),h=Math.max(100,p.height-90);
+    const w=Math.max(100,p.width-32),h=Math.max(100,p.height-110);
     const content=saved && saved.dir===norm(p.directory)
       ? view.draw(saved.data,{w,h,cite,valid,last,dir:saved.dir}) : [text(feature.empty)];
     return ui.col({w:p.width,h:p.height,pad:12,gap:10,clip:true},[
-      text(title,15,"text-strong"),text(last?"Última cita · "+last:feature.hint,11,"text-weak"),
+      ui.row({gap:10,align:"center"},[
+        text(title,15,"text-strong"),
+        ui.button({key:"import",text:"Cargar del proyecto",help:source,disabled:!!owner.busy,onPress:load})
+      ]),
+      text(owner.error || (last?"Última cita · "+last:feature.hint),11,"text-weak"),
       ui.col({key:id+"-list",scrollY:true,grow:1,gap:12},content)
     ]);
   }});
