@@ -36,7 +36,7 @@ module.exports=plugin.defineWindow(ctx=>{
     signal.Fire();
     return {ok:true,panel:id,count:data.frames?data.frames.length:1};
   }})) throw Error("No se pudo registrar review_"+id);
-  ctx.AddPanel({id,title,launcher:true,width:660,onClose:clear,render(_,p){
+  ctx.AddPanel({id,title,icon:"review-video",launcher:true,width:660,onClose:clear,render(_,p){
     if(!matches(p)) return text("Abrí una sesión local del proyecto.");
     const saved=store.Get(p.sessionId), version=store.Version();
     if(!active || active.sid!==p.sessionId || active.version!==version){
