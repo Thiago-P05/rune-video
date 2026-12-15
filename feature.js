@@ -1,18 +1,24 @@
+const {props:icon,control}=require("./buttons");
 exports.id="video";
 exports.title="Video";
-exports.hint="Buscá el instante y marcá para citarlo en el chat.";
+exports.hint="Clic en la pista · Espacio: pausa · C: cortar · D: eliminar · V: velocidad";
 exports.empty="Pedile al agente que abra el render con review_video.";
 exports.description="Abre un video local del proyecto para revisión en el panel Video del chat. Usar ruta relativa con /, sin URL.";
 exports.inputSchema={type:"object",required:["file"],properties:{file:{type:"string"}}};
 exports.validate=({file},path)=>({file:path(file,/\.(mp4|mov|m4v|webm)$/i)});
-exports.create=({ui,get,text,clock})=>{
-  const video=get("Video");
+exports.create=({ui,get,text,clock,refresh})=>{
+  const playback=require("./speed").create({get,refresh});
+  const video=playback.video;
+  const service=k=>k==="Video"?video:k==="RawVideo"?playback.raw:get(k);
+  const timeline=require('./timeline').create({get:service,ui,text,clock,refresh});
+  const editor=require("./montage").create({get:service,ui,text,clock,refresh,rate:playback.rate});
   let handle;
   function reset(){
+    editor.reset();timeline.reset();
     if(handle!=null) video.Release(handle);
     handle=undefined;
   }
-  return {reset,draw({file},{w,h,dir,valid,cite}){
+  return {reset,command:editor.command,draw({file},{w,h,dir,sid,valid,insertTime}){
     if(handle===undefined){
       try { handle=video.Open(dir+"/"+file,{playing:false,loop:false,muted:false}) ?? null; }
       catch (_) { handle=null; }
@@ -26,13 +32,29 @@ exports.create=({ui,get,text,clock})=>{
       if(!ready(current)) return;
       const at=clock(current.time);
       video.Pause(v);
-      cite("Video · "+at,"Video: "+file+"\nInstante: "+at);
+      editor.stop();
+      insertTime(at);
     }
+    function speed(target){
+      if(!valid()||handle!==v)return;
+      editor.stop();
+      return playback.cycle({valid,sid,file,dir,target});
+    }
+    const controls=ready(state)?editor.draw({v,file,dir,state,valid,sid,w}):[];
+    const vh=(editor.voice()?34:0)+(editor.cover()?34:0);
+    const over=ready(state)?editor.covering(state.time*1000):null;
     return [text(file,12,"text-strong"),
-      ui.video({key:"player",video:v,w,h:Math.max(150,h-85),controls:true,fit:"contain"}),
+      ui.box({w,h:Math.max(150,h-354-vh),radius:16,clip:true,fill:ui.hex("#000000")},[
+        ui.video({key:"player",video:playback.handle(),w,h:Math.max(150,h-354-vh),controls:true,fit:"contain"}),
+        ...(over!=null?[ui.video({key:"cover-player",video:over,w,h:Math.max(150,h-354-vh),controls:false,fit:"contain"})]:[])
+      ]),
       ui.row({gap:12,align:"center"},[
-        ui.button({key:"mark",text:"Marcar en el chat",disabled:!ready(state),onPress:mark}),
-        text(ready(state)?clock(state.time):"Cargando…",12,"text-weak")
-      ])];
+        control(ui,{key:"mark",...icon("mark"),disabled:!ready(state),onPress:mark}),
+        ...(ready(state)&&state.duration>0?[control(ui,{key:"speed",...icon(playback.label()==="Cancelar"?"cancel":"speed"),onPress:()=>speed()}),text(playback.label()==="Cancelar"?"":playback.label(),12,"text-strong")]:[]),
+        text(playback.message()||(ready(state)?clock(state.time):"Cargando…"),12,"text-weak")
+      ]),
+      ...(ready(state)?timeline.draw({w,state,v,valid,sid,file,dir,mark,speed},editor):[]),
+      ...controls];
   }};
 };
+exports.control=control;

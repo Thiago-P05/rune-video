@@ -1,9 +1,18 @@
 id = "rune-video"
 name = "Video"
-version = "0.1.2"
+version = "0.13.0"
 contract = "1.15"
 entry = "init.js"
+capabilities = ["process", "workspace-write"]
 
 [[stores]]
 name = "review"
+scope = "session"
+
+[[stores]]
+name = "pendingReview"
+scope = "session"
+
+[[stores]]
+name = "montages"
 scope = "session"
