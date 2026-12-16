@@ -97,7 +97,7 @@ exports.create=({get,refresh,rate=()=>1})=>{
       if(!p.ok||p.stderr) throw Error("No se pudo leer la duración del video.");
       const info=parseProbe(p.stdout);
       x.cover={file:rel,off:clamp(at,0,Math.max(0,x.d-80)),dur:info.dur,volume:100,muted:false,hasAudio:info.hasAudio};
-      x.rev++;x.message="Video agregado. Guardá el proyecto con G.";
+      x.rev++;x.message="Video agregado.";
     }catch(err){x.message=String(err.message||err);}
     finally{x.busy=false;if(x.valid()) refresh();}
   }
@@ -106,7 +106,7 @@ exports.create=({get,refresh,rate=()=>1})=>{
     const c=x&&x.cover;
     if(c&&c.handle!=null){pause(c);try{raw().Release(c.handle);}catch(_){}c.handle=undefined;}
   }
-  function remove(x){release(x);x.cover=null;x.rev++;x.message="Video quitado. Guardá el proyecto con G.";}
+  function remove(x){release(x);x.cover=null;x.rev++;x.message="Video quitado.";}
   function mute(x){if(x.cover){x.cover.muted=!x.cover.muted;x.rev++;sync(x);}}
   function volume(x,v){if(x.cover){x.cover.volume=clamp(v,0,100);x.cover.muted=false;x.rev++;sync(x);}}
   return {sync,open,visible,add,here,remove,mute,volume,release};

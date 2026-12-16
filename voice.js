@@ -148,7 +148,7 @@ exports.create=({get,refresh,rate=()=>1})=>{
       const info=parse(bytes),dur=Math.floor(info.len/PER_SEC*1000);
       if(dur<200) throw Error("El audio es demasiado corto.");
       x.voice={file:m4a,off:clamp(at,0,Math.max(0,x.d-80)),dur,volume:100,muted:false,data:bytes,info,env:envelope(bytes,info)};
-      x.rev++;x.message="Audio agregado. Guardá el proyecto con G.";
+      x.rev++;x.message="Audio agregado.";
     }catch(err){x.message=String(err.message||err);}
     finally{x.busy=false;if(x.valid()) refresh();}
   }
@@ -156,7 +156,7 @@ exports.create=({get,refresh,rate=()=>1})=>{
     if(!x.voice) return;
     halt(x);x.voice.off=clamp(at,0,Math.max(0,x.d-80));x.rev++;x.message="";
   }
-  function remove(x){halt(x);x.voice=null;x.rev++;x.message="Audio quitado. Guardá el proyecto con G.";}
+  function remove(x){halt(x);x.voice=null;x.rev++;x.message="Audio quitado.";}
   function mute(x){if(!x.voice) return;halt(x);x.voice.muted=!x.voice.muted;x.rev++;}
   function volume(x,v){if(!x.voice) return;halt(x);x.voice.volume=clamp(v,0,100);x.voice.muted=false;x.rev++;}
   return {sync,halt,open,add,here,remove,mute,volume};

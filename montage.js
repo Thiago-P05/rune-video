@@ -1,11 +1,12 @@
-const {props:icon,control}=require("./buttons");
+const {props:icon,control,back}=require("./buttons");
 const voice=require("./voice");
 const cover=require("./cover");
-const max=32;
+const max=150;
 function check(clips,d){
   if(!Array.isArray(clips)||!clips.length||clips.length>max||
     clips.some(c=>!c||![c.a,c.b,c.volume].every(Number.isSafeInteger)||c.a<0||c.b>d||c.b-c.a<80||
-      c.volume<0||c.volume>100||typeof c.muted!=="boolean")) throw Error("Usá entre 1 y 32 clips de al menos 80 ms y volumen 0–100.");
+      c.volume<0||c.volume>100||typeof c.muted!=="boolean"||
+      (c.note!==undefined&&(typeof c.note!=="string"||c.note.length>200)))) throw Error("Usá entre 1 y "+max+" clips de al menos 80 ms, volumen 0–100 y notas de hasta 200 caracteres.");
   return clips;
 }
 function make(d,saved){
@@ -24,7 +25,9 @@ function make(d,saved){
     let next=index;
     switch(action){
       case "select":i=index;return;
-      case "split":list.splice(index,1,{...c,b:value},{...c,a:value});next++;break;
+      case "split":
+        if(clips.length>=max) throw Error("Llegaste al máximo de "+max+" clips. Eliminá alguno antes de cortar.");
+        list.splice(index,1,{...c,b:value},{...c,a:value});next++;break;
       case "delete":list.splice(index,1);next=Math.min(index,list.length-1);break;
       case "move":
         if(!Number.isInteger(value)||!list[value]) throw Error("Destino inválido.");
@@ -50,11 +53,18 @@ function make(d,saved){
     if(pos<d) gaps.push({a:pos,b:d});
     return gaps;
   }
-  return {apply,get removed(){return removed()},get clips(){return clips},get index(){return i},past,future};
+  // A note is text about the clip, not an edit: it changes in place, so undo never drops it.
+  function note(index,text){
+    const c=clips[index];
+    if(!c) throw Error("Elegí un clip válido.");
+    text=String(text||"").slice(0,200);
+    if(text) c.note=text; else delete c.note;
+  }
+  return {apply,note,get removed(){return removed()},get clips(){return clips},get index(){return i},past,future};
 }
 // voice: sound laid over the source timeline. cover: a clip that replaces the
 // picture for a stretch (info: width, height and frame rate of the source).
-function render(src,out,clips,d,audio,voice,cover,info){
+function render(src,out,clips,d,audio,voice,cover,info,script){
   check(clips,d);
   const vo=voice&&voice.volume>0?voice:null,cv=cover&&info?cover:null;
   const even=n=>Math.ceil(n/2)*2,W=cv?even(info.w):0,H=cv?even(info.h):0;
@@ -106,15 +116,17 @@ function render(src,out,clips,d,audio,voice,cover,info){
     pairs.push(`[v${i}]`+(sound?`[a${i}]`:""));
   });
   graphs.push(pairs.join("")+`concat=n=${segs.length}:v=1:a=${sound?1:0}[v]`+(sound?"[a]":""));
-  args.push(...extra,"-filter_complex",graphs.join(";"),"-map","[v]");
+  const graph=graphs.join(";");
+  // A long graph goes through a file: Windows caps a command line near 32 000 characters.
+  args.push(...extra,...(script?["-/filter_complex",script]:["-filter_complex",graph]),"-map","[v]");
   if(sound) args.push("-map","[a]","-c:a","aac","-b:a","192k");
   args.push("-c:v","libx264","-preset","veryfast","-crf","18","-pix_fmt","yuv420p","-movflags","+faststart",out);
-  return {program:"ffmpeg",args,timeout:3600};
+  return {program:"ffmpeg",args,timeout:3600,graph};
 }
 exports.make=make;
 exports.render=render;
 
-exports.create=({ui,get,text,clock,refresh,rate=()=>1})=>{
+exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
   const video=get("Video"),store=get("Store").SessionValue("montages",[]);
   const V=voice.create({get,refresh,rate});
   const C=cover.create({get,refresh,rate});
@@ -128,8 +140,25 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1})=>{
     refresh();
   }
   function reset(){
-    if(e){if(e.timer)e.timer.cancel();if(e.vt)e.vt.cancel();C.release(e);}
+    if(e){
+      if(e.timer)e.timer.cancel();if(e.vt)e.vt.cancel();if(e.saveTimer)e.saveTimer.cancel();
+      flush(e);C.release(e);
+    }
     stop();e=null;
+  }
+  // Every change saves itself a moment later, and again when the panel closes.
+  function flush(x){
+    if(x.rev===x.savedRev||x.noAuto) return;
+    try{save(x,true);}
+    catch(err){x.savedRev=x.rev;x.message=String(err.message||err);}
+  }
+  function autosave(x){
+    if(x.rev===x.savedRev||x.noAuto||x.saveTimer||typeof task==="undefined") return;
+    x.saveTimer=task.delay(1,()=>{
+      x.saveTimer=null;
+      if(!live(x)) return;
+      flush(x);refresh();
+    });
   }
   // The voice-over follows the video clock on its own, even when no clip is being skipped.
   function follow(x){
@@ -208,10 +237,18 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1})=>{
     }
     video.Play(x.v);watch(x);
   }
+  // Typing in the note field writes straight into the selected clip.
+  if(noteEditor) noteEditor.Changed.Connect(t=>{
+    const x=e;
+    if(!x||!x.noting||!x.noteClip||!x.m.clips.includes(x.noteClip)) return;
+    const at=x.m.clips.indexOf(x.noteClip);
+    if(String(t||"").slice(0,200)===(x.noteClip.note||"")) return;
+    x.m.note(at,t);x.rev++;x.output=null;refresh();
+  });
   video.Changed.Connect(v=>{
     if(e&&e.v===v){tick(e);V.sync(e);C.sync(e);if(video.State(v).playing)follow(e);}
   });
-  function save(x){
+  function save(x,quiet){
     const saved=store.Get(x.sid).find(p=>p.dir===x.dir&&p.file===x.file);
     if((saved&&saved.version)!==x.savedVersion) throw Error("El proyecto cambió en otra ventana. Volvé a abrirlo.");
     const others=store.Get(x.sid).filter(p=>p.dir!==x.dir||p.file!==x.file);
@@ -219,8 +256,8 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1})=>{
     const version=(x.savedVersion||0)+1;
     const vs=voice.serialize(x),cs=cover.serialize(x);
     store.Set(x.sid,[...others,{dir:x.dir,file:x.file,d:x.d,clips:x.m.clips,version,...(vs?{voice:vs}:{}),...(cs?{cover:cs}:{})}]);
-    x.savedVersion=version;
-    x.message="Proyecto guardado en este chat.";
+    x.savedVersion=version;x.savedRev=x.rev;
+    if(!quiet) x.message="Proyecto guardado en este chat.";
   }
   function command(a,p){
     const x=e;
@@ -269,7 +306,19 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1})=>{
       }
       if(vs&&!(await ws.StatAsync(x.voice.file)).size) throw Error("No se encontró el audio agregado.");
       if(!live(x)) return;
-      const r=await proc.RunAsync(render(src,x.dir+"/"+out,x.m.clips,x.d,!!probe.stdout.trim(),vs,cs,vinfo));
+      const has=!!probe.stdout.trim();
+      let job=render(src,x.dir+"/"+out,x.m.clips,x.d,has,vs,cs,vinfo),script=null;
+      if(x.m.clips.length>12){
+        script=".rune-review/"+x.sid+"/export-"+get("System").Now()+".filtergraph";
+        const made=await ws.CreateDirAsync(".rune-review/"+x.sid,{recursive:true});
+        if(!live(x)) return;
+        const wrote=await ws.WriteFileAsync(script,job.graph);
+        if(!live(x)) return;
+        if(!wrote||wrote.ok===false) throw Error("No se pudo preparar la exportación.");
+        job=render(src,x.dir+"/"+out,x.m.clips,x.d,has,vs,cs,vinfo,x.dir+"/"+script);
+      }
+      const r=await proc.RunAsync(job);
+      if(script) ws.DeleteFileAsync(script).catch(()=>{});
       if(!live(x)) return;
       if(!r.ok||r.stderr||!(await ws.StatAsync(out)).size) throw Error("Falló la exportación. Revisá FFmpeg y el espacio libre.");
       x.output=out;x.message="Guardado · "+out.split("/").pop();
@@ -282,21 +331,25 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1})=>{
     if(!e){
       const saved=store.Get(sid).find(p=>p.dir===dir&&p.file===file);
       if(saved&&saved.d!==d){
-        e={v,sid,file,dir,valid,d,rev:get("System").Now(),m:make(d),message:"El original cambió. Usá otro nombre para guardar sin reemplazar el proyecto."};
+        e={v,sid,file,dir,valid,d,rev:get("System").Now(),noAuto:true,m:make(d),message:"El original cambió. Usá otro nombre para guardar sin reemplazar el proyecto."};
       } else e={v,sid,file,dir,valid,d,rev:get("System").Now(),savedVersion:saved&&saved.version,m:make(d,saved&&saved.clips),voice:saved?voice.restore(saved.voice,sid,d):null,cover:saved?cover.restore(saved.cover,sid,d):null,message:saved?"Proyecto recuperado.":""};
     }
+    if(e.savedRev===undefined) e.savedRev=e.rev;
     const x=e,m=x.m,i=m.index,c=m.clips[i],n=m.clips.length;
+    autosave(x);
     if(state.playing&&m.removed.length)watch(x);
     if(state.playing&&(x.voice||x.cover))follow(x);
     V.open(x);C.open(x);
+    if(x.noting&&noteEditor&&x.noteClip!==c){x.noteClip=c;noteEditor.SetText(c.note||"");}
     const run=fn=>{if(!live(x)||x.busy) return;try{fn();}catch(err){x.message=err.message;refresh();}};
     const act=(action,value,index=i)=>command({action,clip:index+1,value,file,revision:x.rev},{sessionId:sid,directory:dir});
-    const btn=(key,label,fn,disabled=false)=>control(ui,{key,...icon(key==="mute"&&c.muted?"unmute":key==="voice-mute"&&x.voice&&x.voice.muted?"voice-unmute":key==="cover-mute"&&x.cover&&x.cover.muted?"cover-unmute":key==="play-edit"&&x.play?"stop":key==="more-tools"&&x.more?"collapse":key),size:"small",disabled:x.busy||disabled,onPress:()=>{if(!disabled)run(fn);}});
+    const btn=(key,label,fn,disabled=false,opts={})=>control(ui,{key,dia:26,...opts,...icon(key==="mute"&&c.muted?"unmute":key==="voice-mute"&&x.voice&&x.voice.muted?"voice-unmute":key==="cover-mute"&&x.cover&&x.cover.muted?"cover-unmute":key==="play-edit"&&x.play?"stop":key==="more-tools"&&x.more?"collapse":key),size:"small",disabled:x.busy||disabled,onPress:()=>{if(!disabled)run(fn);}});
     const row=children=>ui.row({w,gap:5,wrap:true,align:"center"},children);
-    const count=Math.max(1,Math.floor((w-86)/72)),first=Math.min(Math.max(0,i-Math.floor(count/2)),Math.max(0,n-count));
+    const big={dia:26},arrow={inline:true};
+    const count=Math.max(1,Math.floor((w-150)/72)),first=Math.min(Math.max(0,i-Math.floor(count/2)),Math.max(0,n-count));
     const tiles=m.clips.slice(first,first+count).map((clip,k)=>{
       const j=first+k;
-      return ui.box({key:"clip-"+j,w:66,h:46,radius:12,center:true,fill:j===i?"surface-selected":"surface-1",border:j===i?ui.hex("#ffdb54"):"border-weak",hover:"surface-2",
+      return ui.box({key:"clip-"+j,w:66,h:46,radius:12,center:true,fill:ui.hex("#00000000"),borderWidth:j===i?1:0,border:j===i?ui.hex("#ffdb54"):ui.hex("#00000000"),hover:"surface-2",
         onPress:()=>run(()=>act("select",null,j)),
         onDrag:ev=>run(()=>{
           if(ev.phase==="down") x.drag={j,dx:0};
@@ -310,7 +363,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1})=>{
           }
         })},[ui.col({gap:2},[
           text("Clip "+(j+1)+(clip.muted?" · M":""),11,j===i?"text-strong":"text-base"),
-          text(((clip.b-clip.a)/1000).toFixed(2)+" s",11,j===i?"text-strong":"text-base")
+          text(((clip.b-clip.a)/1000).toFixed(2)+" s"+(clip.note?" · N":""),11,j===i?"text-strong":"text-base")
         ])]);
     });
     function cut(){
@@ -321,6 +374,13 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1})=>{
       if(ms-t.a<80||t.b-ms<80) throw Error("Alejá el cabezal al menos 80 ms del borde.");
       act("split",ms,at);
     }
+    function toggleNote(){
+      if(!noteEditor) return;
+      x.noting=!x.noting;x.noteClip=null;
+      if(x.noting){x.noteClip=c;noteEditor.SetText(c.note||"");noteEditor.Focus();}
+      else{noteEditor.Blur();back();}
+      refresh();
+    }
     x.shortcut=k=>run(()=>{
       switch(k){
         case "c":case "r":cut();break;
@@ -329,6 +389,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1})=>{
         case "y":if(m.future.length)act("redo");break;
         case "s":act("mute");break;
         case "g":act("save");break;
+        case "n":toggleNote();break;
         case "a":if(!x.voice) V.add(x,Math.round(video.State(v).time*1000));break;
         case "o":if(!x.cover) C.add(x,Math.round(video.State(v).time*1000));break;
         case "e":return exportCopy(x);
@@ -338,17 +399,35 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1})=>{
         }
       }
     });
+    // The note lives beside the transport controls, in a fixed slot: showing,
+    // editing or clearing it never changes the height of anything else.
+    x.noteUi=wd=>x.noting&&noteEditor
+      ?ui.field({key:"note",editor:noteEditor,placeholder:"Nota del clip "+(i+1),size:"small",w:wd,
+        onSubmit:()=>{x.noting=false;noteEditor.Blur();back();refresh();}})
+      :c.note?ui.box({key:"note-text",w:wd,h:20,help:c.note},[text("Clip "+(i+1)+" · "+c.note,11,"text-weak")]):null;
     return [
-      ...(n>1?[row([...(first>0?[btn('prev','‹',()=>act('select',null,first-1))]:[]),...tiles,...(first+count<n?[btn('next','›',()=>act('select',null,first+count))]:[])])]:[]),
-      row([btn("split","Recortar",cut,n>=max),
-        ...(n>1?[btn("delete","Eliminar",()=>act("delete"))]:[]),
-        ...(m.past.length?[btn("undo","Deshacer",()=>act("undo"))]:[]),
-        ...(x.cover?[]:[btn("cover-add","Video encima",()=>C.add(x,Math.round(video.State(v).time*1000)))]),
-        ...(x.voice?[]:[btn("voice-add","Audio",()=>V.add(x,Math.round(video.State(v).time*1000)))]),
-        btn("export","Exportar",()=>exportCopy(x)),
-        btn("more-tools",x.more?"Menos":"Más",()=>{x.more=!x.more;refresh();}),
-        ...(x.output?[btn("folder","Ver carpeta",()=>get("System").Reveal(dir+"/"+x.output))]:[])]),
+      ...(n>1?[ui.row({w,gap:5,align:"center"},[ui.box({key:"strip-l",grow:1,h:1}),
+        btn('first','Primer clip',()=>act('select',null,0),i<=0,arrow),btn('prev','Clip anterior',()=>act('select',null,i-1),i<=0,arrow),
+        ...tiles,
+        btn('next','Clip siguiente',()=>act('select',null,i+1),i>=n-1,arrow),btn('last','Último clip',()=>act('select',null,n-1),i>=n-1,arrow),
+        ui.box({key:"strip-r",grow:1,h:1})])]:[]),
+      // The dock: cut and delete | undo, note, audio, video on top ... export (inverted) and more.
+      ui.box({key:"dock",w,h:40,radius:20,fill:"surface-1",border:"border-weak",borderWidth:1,center:true},[
+        ui.row({w:Math.max(100,w-16),gap:6,align:"center"},[
+          btn("split","Recortar",cut,n>=max,big),
+          ...(n>1?[btn("delete","Eliminar",()=>act("delete"),false,big)]:[]),
+          ui.box({key:"dock-sep",w:1,h:14,fill:"border-weak"}),
+          btn("undo","Deshacer",()=>act("undo"),!m.past.length,big),
+          btn("redo","Rehacer",()=>act("redo"),!m.future.length,big),
+          ...(noteEditor?[btn("note","Nota",toggleNote,false,big)]:[]),
+          ...(x.voice?[]:[btn("voice-add","Audio",()=>V.add(x,Math.round(video.State(v).time*1000)),false,big)]),
+          ...(x.cover?[]:[btn("cover-add","Video encima",()=>C.add(x,Math.round(video.State(v).time*1000)),false,big)]),
+          ui.box({key:"dock-gap",grow:1,h:1}),
+          ...(x.output?[btn("folder","Ver carpeta",()=>get("System").Reveal(dir+"/"+x.output),false,big)]:[]),
+          btn("export","Exportar",()=>exportCopy(x),false,{dia:26,solid:true}),
+          btn("more-tools",x.more?"Menos":"Más",()=>{x.more=!x.more;refresh();},false,big)])]),
       ...(x.more?[
+        text("Clic en la pista · Espacio · Pausa     C · Cortar     D · Eliminar     V · Velocidad",11,"text-weak"),
         text("Z/Y · Deshacer/rehacer     M · Marcar     S · Silencio     P · Montaje",11,"text-weak"),
         text("G · Guardar     E · Exportar     A · Audio     O · Video encima     1 / 5 / 2 · Velocidad",11,"text-weak"),
         ...(x.cover?[row([
@@ -367,8 +446,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1})=>{
           btn("voice-more","+",()=>V.volume(x,x.voice.volume+10),x.voice.volume===100),
           btn("voice-remove","Quitar audio",()=>V.remove(x)),
           text("Empieza "+clock(x.voice.off/1000),11)])]:[]),
-        row([btn("redo","Rehacer",()=>act("redo"),!m.future.length),
-          btn("left","←",()=>act("move",i),!i),btn("right","→",()=>act("move",i+2),i===n-1),
+        row([btn("left","←",()=>act("move",i),!i),btn("right","→",()=>act("move",i+2),i===n-1),
           btn("mute",c.muted?"Activar audio":"Silenciar",()=>act("mute")),
           btn("less","−",()=>act("volume",Math.max(0,c.volume-10)),!c.volume),
           text(c.volume+"%",12),btn("more","+",()=>act("volume",Math.min(100,c.volume+10)),c.volume===100)]),
@@ -388,5 +466,8 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1})=>{
   }
   return {draw,reset,command,stop,resume,pick,shortcut:k=>{if(e&&e.shortcut)e.shortcut(k);},model:()=>e&&e.m,voice:()=>e&&e.voice&&e.voice.env?e.voice:null,
     cover:()=>e&&e.cover||null,
-    covering:ms=>e?C.visible(e,ms):null};
+    covering:ms=>e?C.visible(e,ms):null,
+    note:wd=>e&&e.noteUi?e.noteUi(wd):null,
+    status:()=>!e||!e.m?"":e.noAuto?"Sin autoguardado":e.rev===e.savedRev?"Guardado":"Guardando…",
+    noteRows:()=>e&&e.m&&(e.noting||e.m.clips[e.m.index].note)?1:0};
 };

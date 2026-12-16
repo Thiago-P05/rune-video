@@ -104,6 +104,7 @@ exports.create=({get,ui,text,refresh,clock})=>{
       if(live()){p.loading=false;refresh();}
     }
   }
+  let toggleFn=null;
   function draw(ctx,trim){
     const {w,state,v,valid,sid}=ctx;
     const total=Math.round(state.duration*1000);
@@ -238,13 +239,14 @@ exports.create=({get,ui,text,refresh,clock})=>{
           border:ui.hex(selected?"#ffdb54":"#a4a5ac99")}));
       });
     }
-    const violet=ui.hex("#6d5dfc");
+    const violet=ui.hex("#1f7bff"),grey=ui.hex("#8a8a8a");
     // The playhead only shows while the clock is inside the part being viewed.
     if(time>=from && time<=from+span){
       layers.push(ui.box({key:"playhead-line",pin:{left:17+x(time),top:10},w:2,h:94+vh,radius:1,fill:violet}));
       layers.push(ui.box({key:"playhead",pin:{left:11+x(time),top:0},w:14,h:14},
         [ui.icon("ed-playhead",{size:14,color:violet})]));
     }
+    toggleFn=()=>{if(!live()) return;if(video.State(v).playing){trim.stop();video.Pause(v);}else{pan=null;trim.resume();}};
     // Keep one focus target across zoom changes, even before any image loads.
     if(hit==null) hit=images.FromRgba(new Uint8Array([0,0,0,0]),1,1);
     function key(ev,down){
@@ -255,6 +257,7 @@ exports.create=({get,ui,text,refresh,clock})=>{
         return;
       }
       if(down) return; // one action per physical key, never repeat Delete
+      if(k==="enter"||k==="return") return; // Enter never acts: only Space plays and pauses
       if(k===" "||k==="space"){
         if(video.State(v).playing){trim.stop();video.Pause(v);} else {pan=null;trim.resume();}
       } else if(k==="m") ctx.mark();
@@ -310,11 +313,9 @@ exports.create=({get,ui,text,refresh,clock})=>{
       slide(ev);sb=null;refresh();
     }
     const scrollbar=ui.box({key:"pan",w,h:18},[
-      ui.box({pin:{left:18,top:7},w:width,h:4,radius:2,fill:ui.hex("#ffffff1f")}),
-      ui.box({key:"pan-thumb",pin:{left:18+thumbLeft,top:3},w:thumbLen,h:12,radius:6,
-        fill:scrollable?violet:ui.hex("#6d5dfc66")},[
-        ui.box({pin:{left:5,top:3},w:2,h:6,radius:1,fill:ui.hex("#ffffffd9")}),
-        ui.box({pin:{right:5,top:3},w:2,h:6,radius:1,fill:ui.hex("#ffffffd9")})]),
+      ui.box({pin:{left:18,top:7},w:width,h:4,radius:2,fill:ui.hex("#333333")}),
+      ui.box({key:"pan-thumb",pin:{left:18+thumbLeft,top:7},w:thumbLen,h:4,radius:2,
+        fill:scrollable?grey:ui.hex("#8a8a8a66")}),
       ui.surface({key:"pan-hit",image:hit,pin:{left:18,top:0},w:width,h:18,fit:"fill",
         label:"Desplazar la línea de tiempo",onPointerDown:slideDown,onPointerMove:slideMove,onPointerUp:slideUp})
     ]);
@@ -331,5 +332,5 @@ exports.create=({get,ui,text,refresh,clock})=>{
       scrollbar
     ])];
   }
-  return {draw,reset};
+  return {draw,reset,toggle:()=>{if(toggleFn) toggleFn();}};
 };

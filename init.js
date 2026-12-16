@@ -16,10 +16,21 @@ const text=(s,size=12,color="text-base")=>ui.text(s,{size,color,truncate:true});
 module.exports=plugin.defineWindow(ctx=>{
   const get=n=>ctx.GetService(n), layout=get("Layout"), sessions=get("Sessions");
   const store=get("Store").SessionValue("review",null), signal=ctx.CreateSignal();
-  const view=feature.create({ui,get,text,clock,refresh:()=>signal.Fire()});
+  const note=typeof ctx.CreateEditor==="function"?ctx.CreateEditor(""):null;
+  const view=feature.create({ui,get,text,clock,refresh:()=>signal.Fire(),note});
   let active=null,last="";
   function clear(){ active=null; last=""; view.reset(); }
   const pending=get("Store").SessionValue("pendingReview",null);
+  // Every video opened in a chat is remembered, so loading another one never makes
+  // the project you were editing look lost: it stays one click away.
+  const recent=get("Store").SessionValue("recent",[]);
+  function remember(sid,rec){
+    const file=rec&&rec.data&&rec.data.file;
+    if(!file) return;
+    const cur=Array.isArray(recent.Get(sid))?recent.Get(sid):[];
+    if(cur[0]&&cur[0].file===file&&cur[0].dir===rec.dir) return;
+    recent.Set(sid,[{dir:rec.dir,file},...cur.filter(r=>!(r.file===file&&r.dir===rec.dir))].slice(0,8));
+  }
   const now=()=>get("System").Now();
   let generation=0, busyId=null;
   function owns(s,p){
@@ -30,7 +41,9 @@ module.exports=plugin.defineWindow(ctx=>{
   function publish(p,record){
     if(!matches(p)) return false;
     generation++;
+    remember(p.sessionId,store.Get(p.sessionId));
     store.Set(p.sessionId,record);
+    remember(p.sessionId,record);
     clear();
     layout.OpenPanel(id,{sessionId:p.sessionId});
     pending.Set(p.sessionId,null);
@@ -121,7 +134,10 @@ module.exports=plugin.defineWindow(ctx=>{
         if(!valid()) return;
         generation++;
         pending.Set(p.sessionId,null);
-        store.Set(p.sessionId,{dir:norm(p.directory),data,updated:now()});
+        remember(p.sessionId,store.Get(p.sessionId));
+        const loaded={dir:norm(p.directory),data,updated:now()};
+        store.Set(p.sessionId,loaded);
+        remember(p.sessionId,loaded);
         clear();
       } catch(e) {
         owner.error=String(e);
@@ -138,15 +154,31 @@ module.exports=plugin.defineWindow(ctx=>{
       last=at;
       signal.Fire();
     }
+    if(saved) remember(p.sessionId,saved);
+    const others=(Array.isArray(recent.Get(p.sessionId))?recent.Get(p.sessionId):[])
+      .filter(r=>r&&r.dir===norm(p.directory)&&saved&&saved.data&&r.file!==saved.data.file).slice(0,3);
+    function reopen(r){
+      if(!valid()) return;
+      remember(p.sessionId,saved);
+      generation++;
+      store.Set(p.sessionId,{dir:r.dir,data:{file:r.file},updated:now()});
+      clear();
+      signal.Fire();
+    }
     const w=Math.max(100,p.width-32),h=Math.max(100,p.height-110);
     const content=saved && saved.dir===norm(p.directory)
       ? view.draw(saved.data,{w,h,sid:p.sessionId,insertTime,valid,last,dir:saved.dir}) : [text(feature.empty)];
     return ui.col({w:p.width,h:p.height,pad:12,gap:10,clip:true},[
-      ui.row({gap:10,align:"center"},[
+      ui.row({w:p.width-24,gap:10,align:"center"},[
         text(title,15,"text-strong"),
-        feature.control(ui,{key:"import",variant:"ghost",icon:"ed-import",w:32,h:32,label:"Cargar del proyecto",help:"Cargar del proyecto · "+source,disabled:!!owner.busy,onPress:load})
+        feature.control(ui,{key:"import",variant:"ghost",icon:"ed-import",w:32,h:32,label:"Cargar del proyecto",help:"Cargar del proyecto · "+source,disabled:!!owner.busy,onPress:load}),
+        ui.box({key:"head-gap",grow:1,h:1}),
+        text(owner.error||(last?"Última marca · "+last:""),11,"text-weak")
       ]),
-      text(owner.error || (last?"Última marca · "+last:feature.hint),11,"text-weak"),
+      ...(others.length?[ui.row({gap:6,wrap:true,align:"center"},[text("Recientes",11,"text-weak"),
+        ...others.map(r=>ui.box({key:"recent-"+r.file,w:Math.min(220,Math.max(110,Math.floor((p.width-110)/Math.max(1,others.length))-6)),h:26,radius:13,center:true,
+          fill:"surface-1",border:"border-weak",borderWidth:1,hover:"surface-2",help:r.file,onPress:()=>reopen(r)},
+          [text(r.file.split("/").pop(),11,"text-base")]))])]:[]),
       ui.col({key:id+"-list",scrollY:true,grow:1,gap:12},content)
     ]);
   }});

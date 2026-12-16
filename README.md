@@ -58,4 +58,30 @@ Con el botón de la cámara (o la tecla O) elegís un video: se coloca en el cab
 - El archivo se copia a `.rune-review/<chat>/cover/`; el original no se toca.
 - En `Más`: poner el video en el cabezal, silenciarlo, volumen ±10 y quitarlo.
 - En la vista previa se muestra un solo video a la vez: el de arriba mientras el cabezal está dentro de su tramo, y el principal fuera de él. A 1,5× o 2× se ve el principal.
-- G guarda posición y volumen; Exportar reemplaza la imagen en ese tramo y mezcla su sonido con el audio del video y la pista de audio extra.
+- El proyecto se guarda solo; Exportar reemplaza la imagen en ese tramo y mezcla su sonido con el audio del video y la pista de audio extra.
+
+## Notas por clip
+
+El botón de la nota (o la tecla N) abre un campo de texto para el clip seleccionado, de hasta 200 caracteres. Lo que escribís se guarda al instante en el clip; Enter o el mismo botón cierran el campo. Los clips con nota muestran « · N» en su ficha, y la nota del clip seleccionado se lee debajo de las fichas. G la guarda con el proyecto. Las notas no cambian la exportación.
+
+## Guardado automático y teclado
+
+Todo cambio (cortes, eliminar, orden, volumen, notas, audio y video extra) se guarda solo un segundo después y otra vez al cerrar el panel, sin tocar Guardar. G sigue guardando al instante.
+
+Los botones no toman el teclado: Enter nunca acciona nada y Espacio solo reproduce o pausa. Después de tocar un botón el teclado vuelve a la línea de tiempo.
+
+## Límite de clips
+
+Un proyecto admite hasta 150 clips. Al llegar al límite, cortar avisa con un mensaje claro; eliminá clips para seguir. La exportación con más de 12 clips pasa el gráfico a un archivo temporal para no superar el largo máximo de línea de comandos de Windows.
+
+## Recientes
+
+El botón de la carpeta («Cargar del proyecto») abre el video que indica el manifiesto del chat y reemplaza el que estaba a la vista. El proyecto anterior no se pierde: queda guardado y aparece en la fila «Recientes» sobre el panel para volver con un clic.
+
+## Navegar entre clips
+
+A cada lado de la fila de clips hay dos botones: la flecha simple pasa al clip anterior o siguiente, y la doble flecha salta al primero o al último. Con muchos clips se llega a cualquier extremo con un clic.
+
+## Diseño «Riel» (0.16.0)
+
+Gris neutro estilo OpenCode, con amarillo solo en lo seleccionado. Arriba, el nombre del archivo y el estado de guardado («Guardado», «Guardando…»). La fila de transporte tiene reproducir/pausar (círculo claro de 44 px, como Espacio), marcar en el chat, velocidad y el tiempo «00:07 / 00:42» a la derecha. El cabezal es blanco y la barra de desplazamiento es fina y gris. Abajo, un dock con círculos de 40 px: [Recortar, Eliminar] | [Deshacer, Nota, Audio, Video encima] … [Exportar, invertido] [Más]. Los colores de las ondas de audio no cambian.
