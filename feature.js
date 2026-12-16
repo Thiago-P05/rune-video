@@ -19,7 +19,7 @@ exports.create=({ui,get,text,clock,refresh,note})=>{
     if(handle!=null) video.Release(handle);
     handle=undefined;
   }
-  return {reset,command:editor.command,draw({file},{w,h,dir,sid,valid,insertTime}){
+  return {reset,command:editor.command,status:()=>editor.status?editor.status():"",draw({file},{w,h,dir,sid,valid,insertTime}){
     if(handle===undefined){
       try { handle=video.Open(dir+"/"+file,{playing:false,loop:false,muted:false}) ?? null; }
       catch (_) { handle=null; }
@@ -44,12 +44,11 @@ exports.create=({ui,get,text,clock,refresh,note})=>{
     const controls=ready(state)?editor.draw({v,file,dir,state,valid,sid,w}):[];
     const vh=(editor.voice()?34:0)+(editor.cover()?34:0);
     const over=ready(state)?editor.covering(state.time*1000):null;
-    const status=editor.status&&editor.status();
     const dur=Math.floor(state.duration||0),stamp=s=>{const k=clock(s);return s>=3600?k.slice(0,8):k.slice(3,8);};
-    return [ui.row({w,align:"center",gap:8},[text(file,12,"text-strong"),ui.box({key:"head-gap",grow:1,h:1}),text(status,11,"text-weak")]),
-      ui.box({w,h:Math.max(150,h-366-vh),radius:16,clip:true,fill:ui.hex("#000000")},[
-        ui.video({key:"player",video:playback.handle(),w,h:Math.max(150,h-366-vh),controls:true,fit:"contain"}),
-        ...(over!=null?[ui.video({key:"cover-player",video:over,w,h:Math.max(150,h-366-vh),controls:false,fit:"contain"})]:[])
+    return [
+      ui.box({w,h:Math.max(150,h-338-vh),radius:16,clip:true,fill:ui.hex("#000000")},[
+        ui.video({key:"player",video:playback.handle(),w,h:Math.max(150,h-338-vh),controls:false,fit:"contain"}),
+        ...(over!=null?[ui.video({key:"cover-player",video:over,w,h:Math.max(150,h-338-vh),controls:false,fit:"contain"})]:[])
       ]),
       ui.row({w,gap:10,align:"center"},[
         control(ui,{key:"play",...icon(state.playing?"pause":"play"),dia:28,solid:true,disabled:!ready(state),onPress:()=>timeline.toggle()}),

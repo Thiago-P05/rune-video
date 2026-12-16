@@ -165,20 +165,22 @@ module.exports=plugin.defineWindow(ctx=>{
       clear();
       signal.Fire();
     }
-    const w=Math.max(100,p.width-32),h=Math.max(100,p.height-110);
+    const w=Math.max(100,p.width-32),h=Math.max(100,p.height-70);
     const content=saved && saved.dir===norm(p.directory)
       ? view.draw(saved.data,{w,h,sid:p.sessionId,insertTime,valid,last,dir:saved.dir}) : [text(feature.empty)];
     return ui.col({w:p.width,h:p.height,pad:12,gap:10,clip:true},[
+      // One compact header: title, load button, the open file, recent videos, marks and save state.
       ui.row({w:p.width-24,gap:10,align:"center"},[
         text(title,15,"text-strong"),
         feature.control(ui,{key:"import",variant:"ghost",icon:"ed-import",w:32,h:32,label:"Cargar del proyecto",help:"Cargar del proyecto · "+source,disabled:!!owner.busy,onPress:load}),
+        ...(saved&&saved.data&&saved.data.file?[ui.box({key:"open-file",w:Math.max(80,Math.min(260,p.width-420)),h:18,help:saved.data.file},[text(saved.data.file.split("/").pop(),12,"text-strong")])]:[]),
         ui.box({key:"head-gap",grow:1,h:1}),
-        text(owner.error||(last?"Última marca · "+last:""),11,"text-weak")
+        ...others.slice(0,2).map(r=>ui.box({key:"recent-"+r.file,w:120,h:24,radius:12,center:true,
+          fill:"surface-1",border:"border-weak",borderWidth:1,hover:"surface-2",help:"Volver a "+r.file,onPress:()=>reopen(r)},
+          [text(r.file.split("/").pop(),11,"text-base")])),
+        text(owner.error||(last?"Última marca · "+last:""),11,"text-weak"),
+        text(saved&&saved.dir===norm(p.directory)?view.status():"",11,"text-weak")
       ]),
-      ...(others.length?[ui.row({gap:6,wrap:true,align:"center"},[text("Recientes",11,"text-weak"),
-        ...others.map(r=>ui.box({key:"recent-"+r.file,w:Math.min(220,Math.max(110,Math.floor((p.width-110)/Math.max(1,others.length))-6)),h:26,radius:13,center:true,
-          fill:"surface-1",border:"border-weak",borderWidth:1,hover:"surface-2",help:r.file,onPress:()=>reopen(r)},
-          [text(r.file.split("/").pop(),11,"text-base")]))])]:[]),
       ui.col({key:id+"-list",scrollY:true,grow:1,gap:12},content)
     ]);
   }});

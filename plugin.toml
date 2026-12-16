@@ -1,6 +1,6 @@
 id = "rune-video"
 name = "Video"
-version = "0.16.5"
+version = "0.16.7"
 contract = "1.15"
 entry = "init.js"
 capabilities = ["process", "workspace-write"]

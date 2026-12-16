@@ -1,7 +1,7 @@
 const {props:icon,control,back}=require("./buttons");
 const voice=require("./voice");
 const cover=require("./cover");
-const max=150;
+const max=200;
 function check(clips,d){
   if(!Array.isArray(clips)||!clips.length||clips.length>max||
     clips.some(c=>!c||![c.a,c.b,c.volume].every(Number.isSafeInteger)||c.a<0||c.b>d||c.b-c.a<80||

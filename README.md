@@ -1,4 +1,4 @@
-﻿# Video para OpenCode Rune
+# Video para OpenCode Rune
 
 Abrí `/video` para revisar un render junto al chat. Cuando llegues al instante que querés corregir, pulsá **Marcar en el chat**.
 
@@ -72,7 +72,7 @@ Los botones no toman el teclado: Enter nunca acciona nada y Espacio solo reprodu
 
 ## Límite de clips
 
-Un proyecto admite hasta 150 clips. Al llegar al límite, cortar avisa con un mensaje claro; eliminá clips para seguir. La exportación con más de 12 clips pasa el gráfico a un archivo temporal para no superar el largo máximo de línea de comandos de Windows.
+Un proyecto admite hasta 200 clips. Al llegar al límite, cortar avisa con un mensaje claro; eliminá clips para seguir. La exportación con más de 12 clips pasa el gráfico a un archivo temporal para no superar el largo máximo de línea de comandos de Windows.
 
 ## Recientes
 
