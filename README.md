@@ -1,8 +1,8 @@
-# Video para OpenCode Rune
+﻿# Video para OpenCode Rune
 
 Abrí `/video` para revisar un render junto al chat. Cuando llegues al instante que querés corregir, pulsá **Marcar en el chat**.
 
-![Reproductor de Video con una cita en el borrador en 00:00:05.167](docs/video.jpg)
+![Editor de video con línea de tiempo, clips y barra de botones](docs/video.jpg)
 
 El reproductor se pausa y escribe solo el tiempo, por ejemplo `00:00:10.000`, donde está el cursor. No adjunta el archivo ni envía el mensaje. La captura muestra el formato de cita de la versión anterior.
 
