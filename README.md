@@ -30,7 +30,7 @@ Admite un original por montaje, hasta 32 fragmentos de al menos 80 ms, y 32 proy
 
 Tocá o arrastrá sobre la línea de tiempo, incluso cuando se estén generando las imágenes. Con la pista enfocada: Espacio reproduce o pausa, ←/→ mueve 0,1 s (Mayús: 5 s), +/− cambia el zoom. C o R corta, D o Supr elimina, Z/Y deshace o rehace, M marca en el chat, S alterna silencio del clip, P reproduce el montaje, G guarda el proyecto y E exporta.
 
-V alterna 1×, 1,5× y 2×. También podés elegir directamente con 1, 5 y 2. FFmpeg prepara una copia local de vista previa con audio por velocidad en .rune-review/<sesión>/timeline. Puede tardar y ocupar espacio. Cancelar detiene la preparación. Los cortes, marcas y exportaciones usan el tiempo original.
+V alterna 1×, 1,5× y 2×. También podés elegir directamente con 1, 5 y 2. A 1,5× o 2× el video pasa al motor web del host (un `<video>` real: instantáneo, con la GPU y la voz con su tono). Se lanza solo un servidor local mínimo con Node (127.0.0.1, un único archivo, con token) que se apaga al cerrar el panel. Junto al botón de velocidad hay un círculo con un punto: verde si el servidor está encendido, rojo si está apagado. Un clic lo apaga (si estabas en 1,5× o 2×, vuelve a 1× en el mismo punto) o lo enciende sin cambiar la velocidad; V lo enciende solo si hace falta. Los tramos eliminados se saltan dentro de la propia página. Si no hay motor web o Node, se usa la copia con FFmpeg de antes (puede tardar y ocupar espacio).
 
 Los tramos eliminados quedan en gris en las pistas de video y audio. La reproducción normal los salta en el orden del original. Para escuchar el orden de clips reorganizados, usá P. Deshacer restaura el último cambio.
 
@@ -40,7 +40,7 @@ El cabezal es una línea violeta con una marca triangular arriba. Debajo de la l
 
 ## Permisos
 
-Este plugin declara `process` (FFmpeg y FFprobe) y `workspace-write` (caché de miniaturas y archivos exportados) en `plugin.toml`. Sin ellos OpenCode los rechaza.
+Este plugin declara `process` (FFmpeg, FFprobe y Node para la vista rápida), `workspace-write` (caché de miniaturas y archivos exportados) y `embeds` (la superficie web de la vista rápida) en `plugin.toml`. Sin ellos OpenCode los rechaza.
 
 ## Pista de audio extra
 
@@ -48,7 +48,7 @@ Con el botón del micrófono (o la tecla A) elegís un archivo de audio: se colo
 
 - El archivo se copia a `.rune-review/<chat>/audio/`; el original no se toca. Admite hasta 15 minutos.
 - En `Más`: poner el audio en el cabezal, silenciarlo, volumen ±10 y quitarlo.
-- Se oye al reproducir a 1×. Con 1,5× o 2× queda en silencio, y al pausar o saltar un tramo eliminado se vuelve a alinear.
+- Se oye al reproducir a 1×. Con 1,5× o 2× lo reproduce la página web (con la voz a su tono); la voz y el video extra siguen en silencio a esa velocidad. Al pausar o saltar un tramo eliminado se vuelve a alinear.
 - G guarda la posición y el volumen con el proyecto, y Exportar lo mezcla con el audio del video. Si el video no tiene audio, queda solo la locución.
 
 ## Pista de video extra
