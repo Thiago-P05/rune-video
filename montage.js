@@ -1,6 +1,8 @@
 const {props:icon,control,back}=require("./buttons");
 const voice=require("./voice");
 const cover=require("./cover");
+const subs=require("./subs");
+const track=require("./track");
 const max=200;
 function check(clips,d){
   if(!Array.isArray(clips)||!clips.length||clips.length>max||
@@ -73,45 +75,51 @@ function render(src,out,clips,d,audio,voice,cover,info,script){
   const norm="aresample=48000,aformat=sample_fmts=fltp:channel_layouts=stereo";
   const mix=!!vo||!!cv;
   const sound=audio||!!vo||!!(cv&&cv.audio);
-  const segs=[];
+  const segs=[],covers=cv?track.items(cv):[];
   for(const c of clips){
-    let lo=cv?Math.max(c.a,cv.off):0,hi=cv?Math.min(c.b,cv.off+cv.dur):0;
-    if(!cv||hi-lo<40){segs.push(c);continue;}
-    if(lo-c.a<40) lo=c.a;
-    if(c.b-hi<40) hi=c.b;
-    if(lo>c.a) segs.push({...c,b:lo});
-    segs.push({...c,a:lo,b:hi,cover:true});
-    if(hi<c.b) segs.push({...c,a:hi});
+    let at=c.a,any=false;
+    for(const it of covers){
+      let lo=Math.max(at,it.off),hi=Math.min(c.b,it.off+it.dur);
+      if(hi-lo<40) continue;
+      if(lo-at<40) lo=at;
+      if(c.b-hi<40) hi=c.b;
+      if(lo>at) segs.push({...c,a:at,b:lo});
+      segs.push({...c,a:lo,b:hi,cover:true,item:it});
+      at=hi;any=true;
+    }
+    if(!any) segs.push(c);
+    else if(at<c.b) segs.push({...c,a:at});
   }
   segs.forEach(({a,b,volume,muted,cover:top},i)=>{
     args.push("-protocol_whitelist","file","-f",/\.webm$/i.test(src)?"matroska":"mov",
       "-threads","2","-ss",(a/1000).toFixed(3),"-t",((b-a)/1000).toFixed(3),"-i",src);
   });
-  segs.forEach(({a,b,volume,muted,cover:top},i)=>{
+  segs.forEach(({a,b,volume,muted,cover:top,item},i)=>{
     const len=((b-a)/1000).toFixed(3),sources=[];
     let ck=-1;
     if(top){
       ck=segs.length+inputs++;
-      extra.push("-protocol_whitelist","file","-ss",((a-cv.off)/1000).toFixed(3),"-t",len,"-i",cv.file);
+      extra.push("-protocol_whitelist","file","-ss",((a-item.off+item.skip)/1000).toFixed(3),"-t",len,"-i",cv.file);
       graphs.push(`[${ck}:v:0]setpts=PTS-STARTPTS,scale=${W}:${H}:force_original_aspect_ratio=decrease,pad=${W}:${H}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${info.fps}[v${i}]`);
     } else graphs.push(`[${i}:v:0]setpts=PTS-STARTPTS,pad=ceil(iw/2)*2:ceil(ih/2)*2${cv?",setsar=1,fps="+info.fps:""}[v${i}]`);
     if(sound){
-      const lo=vo?Math.max(a,vo.off):0,hi=vo?Math.min(b,vo.off+vo.dur):0,over=!!vo&&hi-lo>=20;
-      if(audio) sources.push("main");
-      if(top&&cv.audio) sources.push("cover");
-      if(over) sources.push("voice");
+      const over=vo?track.items(vo).map(it=>({it,lo:Math.max(a,it.off),hi:Math.min(b,it.off+it.dur)})).filter(o=>o.hi-o.lo>=20):[];
+      const names=[];
+      if(audio) names.push("m");
+      if(top&&cv.audio) names.push("c");
+      over.forEach((_,j)=>names.push("o"+j));
       const fit=mix?`,apad=whole_dur=${len},atrim=end=${len},asetpts=PTS-STARTPTS`:"";
-      const label=name=>sources.length===1?`a${i}`:`${name}${i}`;
-      if(sources.includes("main")) graphs.push(`[${i}:a:0]asetpts=PTS-STARTPTS,volume=${muted?0:volume/100}${mix?","+norm:""}${fit}[${label("m")}]`);
-      if(sources.includes("cover")) graphs.push(`[${ck}:a:0]asetpts=PTS-STARTPTS,${norm},volume=${cv.volume/100}${fit}[${label("c")}]`);
-      if(over){
+      const label=name=>names.length===1?`a${i}`:`${name}_${i}`;
+      if(names.includes("m")) graphs.push(`[${i}:a:0]asetpts=PTS-STARTPTS,volume=${muted?0:volume/100}${mix?","+norm:""}${fit}[${label("m")}]`);
+      if(names.includes("c")) graphs.push(`[${ck}:a:0]asetpts=PTS-STARTPTS,${norm},volume=${cv.volume/100}${fit}[${label("c")}]`);
+      over.forEach(({it,lo,hi},j)=>{
         const k=segs.length+inputs++;
-        extra.push("-protocol_whitelist","file","-ss",((lo-vo.off)/1000).toFixed(3),"-t",((hi-lo)/1000).toFixed(3),"-i",vo.file);
-        graphs.push(`[${k}:a:0]asetpts=PTS-STARTPTS,${norm},volume=${vo.volume/100}${lo>a?",adelay="+(lo-a)+":all=1":""}${fit}[${label("o")}]`);
-      }
-      if(!sources.length) graphs.push(`anullsrc=r=48000:cl=stereo:d=${len},asetpts=PTS-STARTPTS[a${i}]`);
-      else if(sources.length>1)
-        graphs.push(sources.map(s=>`[${s[0]==="v"?"o":s[0]}${i}]`).join("")+`amix=inputs=${sources.length}:duration=longest:normalize=0:dropout_transition=0[a${i}]`);
+        extra.push("-protocol_whitelist","file","-ss",((lo-it.off+it.skip)/1000).toFixed(3),"-t",((hi-lo)/1000).toFixed(3),"-i",vo.file);
+        graphs.push(`[${k}:a:0]asetpts=PTS-STARTPTS,${norm},volume=${vo.volume/100}${lo>a?",adelay="+(lo-a)+":all=1":""}${fit}[${label("o"+j)}]`);
+      });
+      if(!names.length) graphs.push(`anullsrc=r=48000:cl=stereo:d=${len},asetpts=PTS-STARTPTS[a${i}]`);
+      else if(names.length>1)
+        graphs.push(names.map(n=>`[${n}_${i}]`).join("")+`amix=inputs=${names.length}:duration=longest:normalize=0:dropout_transition=0[a${i}]`);
     }
     pairs.push(`[v${i}]`+(sound?`[a${i}]`:""));
   });
@@ -130,13 +138,23 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
   const video=get("Video"),store=get("Store").SessionValue("montages",[]);
   const V=voice.create({get,refresh,rate});
   const C=cover.create({get,refresh,rate});
+  const S=subs.create({get,refresh});
+  // The video's own sound stays off only while a separated audio really replaces it.
+  const sepMute=x=>!!(x&&x.voice&&x.voice.separated&&!voice.same(x));
+  // Keeps the picture's own sound in step with that: off while the separated audio plays, back on when it is untouched.
+  function syncSep(x){
+    if(!x||!x.voice||!x.voice.separated||!x.valid()) return;
+    const st=video.State(x.v),want=sepMute(x);
+    if(want&&!st.muted){video.SetMuted(x.v,true);x.sepMuted=true;}
+    else if(!want&&x.sepMuted&&st.muted){video.SetMuted(x.v,false);x.sepMuted=false;}
+  }
   let e=null;
   const live=x=>!!x&&e===x&&x.valid();
   function stop(){
     if(e) V.halt(e);
     if(!e||!e.play) return;
     const x=e;x.play=false;
-    video.Pause(x.v);video.SetVolume(x.v,x.volume);video.SetMuted(x.v,x.muted);
+    video.Pause(x.v);video.SetVolume(x.v,x.volume);video.SetMuted(x.v,x.muted||sepMute(x));
     refresh();
   }
   function reset(){
@@ -185,7 +203,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
     try{
       x.play=true;x.n=n;x.entered=false;x.origin=video.State(x.v).time;
       video.Pause(x.v);
-      video.SetVolume(x.v,c.volume/100);video.SetMuted(x.v,c.muted);
+      video.SetVolume(x.v,c.volume/100);video.SetMuted(x.v,c.muted||sepMute(x));
       video.Seek(x.v,c.a/1000);
       const pos=Math.round(video.State(x.v).time*1000);
       x.entered=pos>=c.a-40&&pos<c.b;
@@ -246,7 +264,9 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
     x.m.note(at,t);x.rev++;x.output=null;refresh();
   });
   video.Changed.Connect(v=>{
-    if(e&&e.v===v){tick(e);V.sync(e);C.sync(e);if(video.State(v).playing)follow(e);}
+    if(e&&e.v===v){
+      syncSep(e);
+      tick(e);V.sync(e);C.sync(e);if(video.State(v).playing)follow(e);}
   });
   function save(x,quiet){
     const saved=store.Get(x.sid).find(p=>p.dir===x.dir&&p.file===x.file);
@@ -254,8 +274,8 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
     const others=store.Get(x.sid).filter(p=>p.dir!==x.dir||p.file!==x.file);
     if(others.length>=32) throw Error("Límite de proyectos de este chat.");
     const version=(x.savedVersion||0)+1;
-    const vs=voice.serialize(x),cs=cover.serialize(x);
-    store.Set(x.sid,[...others,{dir:x.dir,file:x.file,d:x.d,clips:x.m.clips,version,...(vs?{voice:vs}:{}),...(cs?{cover:cs}:{})}]);
+    const vs=voice.serialize(x),cs=cover.serialize(x),ss=subs.serialize(x);
+    store.Set(x.sid,[...others,{dir:x.dir,file:x.file,d:x.d,clips:x.m.clips,version,...(vs?{voice:vs}:{}),...(cs?{cover:cs}:{}),...(ss?{subs:ss}:{})}]);
     x.savedVersion=version;x.savedRev=x.rev;
     if(!quiet) x.message="Proyecto guardado en este chat.";
   }
@@ -307,7 +327,8 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
       if(vs&&!(await ws.StatAsync(x.voice.file)).size) throw Error("No se encontró el audio agregado.");
       if(!live(x)) return;
       const has=!!probe.stdout.trim();
-      let job=render(src,x.dir+"/"+out,x.m.clips,x.d,has,vs,cs,vinfo),script=null;
+      const clips=x.voice&&x.voice.separated?x.m.clips.map(c=>({...c,muted:true})):x.m.clips;
+      let job=render(src,x.dir+"/"+out,clips,x.d,has,vs,cs,vinfo),script=null;
       if(x.m.clips.length>12){
         script=".rune-review/"+x.sid+"/export-"+get("System").Now()+".filtergraph";
         const made=await ws.CreateDirAsync(".rune-review/"+x.sid,{recursive:true});
@@ -315,7 +336,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
         const wrote=await ws.WriteFileAsync(script,job.graph);
         if(!live(x)) return;
         if(!wrote||wrote.ok===false) throw Error("No se pudo preparar la exportación.");
-        job=render(src,x.dir+"/"+out,x.m.clips,x.d,has,vs,cs,vinfo,x.dir+"/"+script);
+        job=render(src,x.dir+"/"+out,clips,x.d,has,vs,cs,vinfo,x.dir+"/"+script);
       }
       const r=await proc.RunAsync(job);
       if(script) ws.DeleteFileAsync(script).catch(()=>{});
@@ -332,24 +353,27 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
       const saved=store.Get(sid).find(p=>p.dir===dir&&p.file===file);
       if(saved&&saved.d!==d){
         e={v,sid,file,dir,valid,d,rev:get("System").Now(),noAuto:true,m:make(d),message:"El original cambió. Usá otro nombre para guardar sin reemplazar el proyecto."};
-      } else e={v,sid,file,dir,valid,d,rev:get("System").Now(),savedVersion:saved&&saved.version,m:make(d,saved&&saved.clips),voice:saved?voice.restore(saved.voice,sid,d):null,cover:saved?cover.restore(saved.cover,sid,d):null,message:saved?"Proyecto recuperado.":""};
+      } else e={v,sid,file,dir,valid,d,rev:get("System").Now(),savedVersion:saved&&saved.version,m:make(d,saved&&saved.clips),voice:saved?voice.restore(saved.voice,sid,d):null,cover:saved?cover.restore(saved.cover,sid,d):null,subs:saved?subs.restore(saved.subs,sid):null,message:saved?"Proyecto recuperado.":""};
     }
     if(e.savedRev===undefined) e.savedRev=e.rev;
+    // Which tracks the next cut touches (the icon beside each track switches it): the original at first.
+    if(!e.targets) e.targets={v1:true,a1:true,v2:false,a2:false};
     const x=e,m=x.m,i=m.index,c=m.clips[i],n=m.clips.length;
-    autosave(x);
+    autosave(x);syncSep(x);
     if(state.playing&&m.removed.length)watch(x);
     if(state.playing&&(x.voice||x.cover))follow(x);
-    V.open(x);C.open(x);
+    V.open(x);C.open(x);S.open(x);
     if(x.noting&&noteEditor&&x.noteClip!==c){x.noteClip=c;noteEditor.SetText(c.note||"");}
     const run=fn=>{if(!live(x)||x.busy) return;try{fn();}catch(err){x.message=err.message;refresh();}};
     const act=(action,value,index=i)=>command({action,clip:index+1,value,file,revision:x.rev},{sessionId:sid,directory:dir});
     const btn=(key,label,fn,disabled=false,opts={})=>control(ui,{key,dia:26,...opts,...icon(key==="mute"&&c.muted?"unmute":key==="voice-mute"&&x.voice&&x.voice.muted?"voice-unmute":key==="cover-mute"&&x.cover&&x.cover.muted?"cover-unmute":key==="play-edit"&&x.play?"stop":key==="more-tools"&&x.more?"collapse":key),size:"small",disabled:x.busy||disabled,onPress:()=>{if(!disabled)run(fn);}});
+    const pieces=tr=>{const l=track.items(tr);return l.length+(l.length===1?" fragmento":" fragmentos")+" · empieza "+clock(track.span(l).off/1000);};
     const row=children=>ui.row({w,gap:5,wrap:true,align:"center"},children);
-    const big={dia:26},arrow={inline:true};
-    const count=Math.max(1,Math.floor((w-150)/72)),first=Math.min(Math.max(0,i-Math.floor(count/2)),Math.max(0,n-count));
+    const big={dia:26},arrow={inline:true},PITCH=104,sep=sepMute(x);
+    const count=Math.max(1,Math.floor((w-130)/PITCH)),first=Math.min(Math.max(0,i-Math.floor(count/2)),Math.max(0,n-count));
     const tiles=m.clips.slice(first,first+count).map((clip,k)=>{
       const j=first+k;
-      return ui.box({key:"clip-"+j,w:66,h:46,radius:12,center:true,fill:ui.hex("#00000000"),borderWidth:j===i?1:0,border:j===i?ui.hex("#ffdb54"):ui.hex("#00000000"),hover:"surface-2",
+      return ui.box({key:"clip-"+j,w:PITCH-6,h:24,radius:12,center:true,fill:ui.hex("#00000000"),borderWidth:j===i?1:0,border:j===i?ui.hex("#ffdb54"):ui.hex("#00000000"),hover:"surface-2",
         onPress:()=>run(()=>act("select",null,j)),
         onDrag:ev=>run(()=>{
           if(ev.phase==="down") x.drag={j,dx:0};
@@ -358,21 +382,41 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
           if(ev.phase==="move"&&Number.isFinite(ev.dx)) a.dx=ev.dx;
           if(ev.phase==="up"){
             x.drag=null;
-            const dest=Math.min(n-1,Math.max(0,j+Math.round(a.dx/71)));
+            const dest=Math.min(n-1,Math.max(0,j+Math.round(a.dx/PITCH)));
             if(dest!==j) act("move",dest+1,j);
           }
-        })},[ui.col({gap:2},[
-          text("Clip "+(j+1)+(clip.muted?" · M":""),11,j===i?"text-strong":"text-base"),
-          text(((clip.b-clip.a)/1000).toFixed(2)+" s"+(clip.note?" · N":""),11,j===i?"text-strong":"text-base")
-        ])]);
+        })},[text("Clip "+(j+1)+" · "+((clip.b-clip.a)/1000).toFixed(2)+" s"+(clip.muted||sep?" · M":"")+(clip.note?" · N":""),11,j===i?"text-strong":"text-base")]);
     });
+    // The cut touches only the tracks whose ring is on: the original (V1 and A1 share one clip),
+    // the video on top (V2) and the extra audio (A2), each wherever the playhead sits in a piece.
     function cut(){
-      const ms=Math.round(video.State(v).time*1000);
-      const at=m.clips.findIndex(t=>ms>=t.a&&ms<t.b);
-      if(at<0) throw Error("Mové el cabezal a un fragmento que siga en el video.");
-      const t=m.clips[at];
-      if(ms-t.a<80||t.b-ms<80) throw Error("Alejá el cabezal al menos 80 ms del borde.");
-      act("split",ms,at);
+      const ms=Math.round(video.State(v).time*1000),T=x.targets;
+      if(!T.v1&&!T.a1&&!T.v2&&!T.a2) throw Error("Seleccioná al menos una pista (tocá su ícono).");
+      let done=0,why="";
+      if(T.v1||T.a1){
+        const at=m.clips.findIndex(t=>ms>=t.a&&ms<t.b);
+        if(at<0) why="Mové el cabezal a un fragmento que siga en el video.";
+        else{
+          const t=m.clips[at];
+          if(ms-t.a<80||t.b-ms<80) why="Alejá el cabezal al menos 80 ms del borde.";
+          else{act("split",ms,at);done++;}
+        }
+      }
+      if(T.v2&&x.cover&&C.split(x,ms)) done++;
+      if(T.a2&&x.voice&&V.split(x,ms)) done++;
+      if(!done) throw Error(why||"No hay nada para cortar en ese punto de las pistas marcadas.");
+    }
+    // A piece of the video on top or of the extra audio can be selected, moved and dropped on its own.
+    const sel=()=>{
+      const s=x.sel,tr=s&&(s.t==="cover"?x.cover:x.voice);
+      return tr&&track.items(tr)[s.k]?s:null;
+    };
+    function dropSel(){
+      const s=sel();
+      if(!s) return false;
+      (s.t==="cover"?C:V).removePiece(x,s.k);
+      x.sel=null;
+      return true;
     }
     function toggleNote(){
       if(!noteEditor) return;
@@ -384,7 +428,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
     x.shortcut=k=>run(()=>{
       switch(k){
         case "c":case "r":cut();break;
-        case "delete":case "d":if(n>1)act("delete");break;
+        case "delete":case "d":if(!dropSel()&&n>1)act("delete");break;
         case "z":if(m.past.length)act("undo");break;
         case "y":if(m.future.length)act("redo");break;
         case "s":act("mute");break;
@@ -392,6 +436,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
         case "n":toggleNote();break;
         case "a":if(!x.voice) V.add(x,Math.round(video.State(v).time*1000));break;
         case "o":if(!x.cover) C.add(x,Math.round(video.State(v).time*1000));break;
+        case "t":if(!x.subs) S.add(x);break;
         case "e":return exportCopy(x);
         case "p":{
           if(x.play) return stop();
@@ -415,13 +460,14 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
       ui.box({key:"dock",w,h:40,radius:20,fill:"surface-1",border:"border-weak",borderWidth:1,center:true},[
         ui.row({w:Math.max(100,w-16),gap:6,align:"center"},[
           btn("split","Recortar",cut,n>=max,big),
-          ...(n>1?[btn("delete","Eliminar",()=>act("delete"),false,big)]:[]),
+          ...(n>1||sel()?[btn("delete","Eliminar",()=>{if(!dropSel()) act("delete");},false,big)]:[]),
           ui.box({key:"dock-sep",w:1,h:14,fill:"border-weak"}),
           btn("undo","Deshacer",()=>act("undo"),!m.past.length,big),
           btn("redo","Rehacer",()=>act("redo"),!m.future.length,big),
           ...(noteEditor?[btn("note","Nota",toggleNote,false,big)]:[]),
           ...(x.voice?[]:[btn("voice-add","Audio",()=>V.add(x,Math.round(video.State(v).time*1000)),false,big)]),
           ...(x.cover?[]:[btn("cover-add","Video encima",()=>C.add(x,Math.round(video.State(v).time*1000)),false,big)]),
+          ...(!x.voice?[btn("audio-split","Separar audio",()=>V.separate(x),false,big)]:x.voice.separated?[btn("audio-join","Juntar audio",()=>{V.remove(x);video.SetMuted(x.v,false);},false,big)]:[]),
           ui.box({key:"dock-gap",grow:1,h:1}),
           ...(x.output?[btn("folder","Ver carpeta",()=>get("System").Reveal(dir+"/"+x.output),false,big)]:[]),
           btn("export","Exportar",()=>exportCopy(x),false,{dia:26,solid:true}),
@@ -429,7 +475,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
       ...(x.more?[
         text("Clic en la pista · Espacio · Pausa     C · Cortar     D · Eliminar     V · Velocidad",11,"text-weak"),
         text("Z/Y · Deshacer/rehacer     M · Marcar     S · Silencio     P · Montaje",11,"text-weak"),
-        text("G · Guardar     E · Exportar     A · Audio     O · Video encima     1 / 5 / 2 · Velocidad",11,"text-weak"),
+        text("G · Guardar     E · Exportar     A · Audio     O · Video encima     T · Subtítulos     1 / 5 / 2 · Velocidad",11,"text-weak"),
         ...(x.cover?[row([
           btn("cover-here","Video aquí",()=>C.here(x,Math.round(video.State(v).time*1000))),
           ...(x.cover.hasAudio?[btn("cover-mute","Silenciar video de arriba",()=>C.mute(x)),
@@ -437,7 +483,12 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
             text("Sonido "+x.cover.volume+"%",12),
             btn("cover-more","+",()=>C.volume(x,x.cover.volume+10),x.cover.volume===100)]:[text("Sin sonido",11,"text-weak")]),
           btn("cover-remove","Quitar video de arriba",()=>C.remove(x)),
-          text("Empieza "+clock(x.cover.off/1000)+" · "+(x.cover.dur/1000).toFixed(1)+" s",11)])]:[]),
+          text(pieces(x.cover),11)])]:[]),
+        ...(x.subs?[]:[row([btn("subs-add","Subtítulos",()=>S.add(x)),text("Cargar la transcripción (.json, .srt o .vtt)",11)])]),
+        ...(x.subs?[row([
+          btn(x.subs.visible?"subs-hide":"subs-show",x.subs.visible?"Ocultar subtítulos":"Mostrar subtítulos",()=>S.toggle(x)),
+          btn("subs-remove","Quitar subtítulos",()=>S.remove(x)),
+          text(x.subs.cues?(x.subs.name+" · "+x.subs.cues.length+" frases"):"Leyendo subtítulos…",11)])]:[]),
         ...(x.voice?[row([
           btn("voice-here","Audio aquí",()=>V.here(x,Math.round(video.State(v).time*1000))),
           btn("voice-mute","Silenciar audio",()=>V.mute(x)),
@@ -445,7 +496,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
           text("Audio "+x.voice.volume+"%",12),
           btn("voice-more","+",()=>V.volume(x,x.voice.volume+10),x.voice.volume===100),
           btn("voice-remove","Quitar audio",()=>V.remove(x)),
-          text("Empieza "+clock(x.voice.off/1000),11)])]:[]),
+          text(pieces(x.voice),11)])]:[]),
         row([btn("left","←",()=>act("move",i),!i),btn("right","→",()=>act("move",i+2),i===n-1),
           btn("mute",c.muted?"Activar audio":"Silenciar",()=>act("mute")),
           btn("less","−",()=>act("volume",Math.max(0,c.volume-10)),!c.volume),
@@ -464,9 +515,37 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
     const j=e.m.clips.findIndex(c=>ms>=c.a&&ms<c.b);
     if(j>=0&&j!==e.m.index){e.m.apply("select",j);e.rev++;refresh();}
   }
-  return {draw,reset,command,stop,resume,pick,shortcut:k=>{if(e&&e.shortcut)e.shortcut(k);},model:()=>e&&e.m,voice:()=>e&&e.voice&&e.voice.env?e.voice:null,
+  // Rings, selection and dragging of pieces, driven from the timeline.
+  const keys=["v1","a1","v2","a2"];
+  function toggleTarget(k){if(live(e)&&keys.includes(k)&&e.targets){e.targets[k]=!e.targets[k];refresh();}}
+  function pickPiece(t,k){
+    if(!live(e)||e.busy) return;
+    const tr=t==="cover"?e.cover:e.voice;
+    if(!tr||!track.items(tr)[k]) return;
+    (t==="cover"?C:V).select(e,k);e.sel={t,k};refresh();
+  }
+  function clearPiece(){if(e&&e.sel){e.sel=null;refresh();}}
+  function movePiece(t,k,off){
+    if(!live(e)||e.busy) return false;
+    const tr=t==="cover"?e.cover:e.voice;
+    if(!tr||!(t==="cover"?C:V).put(e,k,off)) return false;
+    e.sel={t,k:tr.sel};refresh();
+    return true;
+  }
+  return {draw,reset,command,stop,resume,pick,toggleTarget,pickPiece,clearPiece,movePiece,
+    targets:()=>e&&e.targets||null,
+    sel:()=>{const s=e&&e.sel,tr=s&&(s.t==="cover"?e.cover:e.voice);return tr&&track.items(tr)[s.k]?s:null;},shortcut:k=>{if(e&&e.shortcut)e.shortcut(k);},model:()=>e&&e.m,voice:()=>e&&e.voice&&e.voice.env?e.voice:null,
     cover:()=>e&&e.cover||null,
     covering:ms=>e?C.visible(e,ms):null,
+    // What the fast page needs to play the extra audio itself: file name, pieces in seconds, volume.
+    audioSpec:()=>{
+      const vo=e&&e.voice;
+      if(!vo||!/\/voz-\d+\.m4a$/.test(vo.file)||voice.same(e)) return null;
+      return {file:vo.file.split("/").pop(),pieces:track.items(vo).map(i=>[i.off/1000,i.dur/1000,i.skip/1000]),volume:vo.volume/100,muted:!!vo.muted};
+    },
+    addSubs:()=>{if(live(e)&&!e.subs&&!e.busy) S.add(e);},
+    subs:()=>e&&e.subs&&e.subs.cues?e.subs:null,
+    caption:ms=>e?S.caption(e,ms):null,
     note:wd=>e&&e.noteUi?e.noteUi(wd):null,
     status:()=>!e||!e.m?"":e.noAuto?"Sin autoguardado":e.rev===e.savedRev?"Guardado":"Guardando…",
     noteRows:()=>e&&e.m&&(e.noting||e.m.clips[e.m.index].note)?1:0};

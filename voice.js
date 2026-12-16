@@ -1,7 +1,8 @@
 // One extra audio track: a voice-over placed on the source timeline.
 // The original is never touched: the picked file is copied into the chat's
 // .rune-review folder, with a small mono WAV beside it for preview.
-const RATE=16000,PER_SEC=32000,PER_ENV=640,MAX=31*1024*1024;
+const track=require("./track");
+const RATE=16000,PER_SEC=32000,PER_ENV=640,MAX=31*1024*1024,MAX_SEP=240*1024*1024,CHUNK=30000;
 const extensions=["wav","mp3","m4a","aac","ogg","opus","flac","wma","webm","mp4","mov","mkv"];
 const clamp=(n,a,b)=>Math.min(b,Math.max(a,n));
 function parse(bytes){
@@ -27,8 +28,9 @@ function parse(bytes){
   throw Error("Audio inválido.");
 }
 // A playable WAV that starts at ms inside the voice, or null past its end.
-function slice(bytes,info,ms){
-  const start=Math.max(0,Math.floor(ms*RATE/1000))*2,n=info.len-start;
+// maxMs, when given, caps how much is cut out (a long track is played in chunks).
+function slice(bytes,info,ms,maxMs){
+  const start=Math.max(0,Math.floor(ms*RATE/1000))*2,n=Math.min(info.len-start,maxMs?Math.floor(maxMs*RATE/1000)*2:Infinity);
   if(n<=0) return null;
   const out=new Uint8Array(44+n),dv=new DataView(out.buffer);
   const put=(o,s)=>{for(let i=0;i<4;i++) out[o+i]=s.charCodeAt(i);};
@@ -36,7 +38,7 @@ function slice(bytes,info,ms){
   dv.setUint32(16,16,true);dv.setUint16(20,1,true);dv.setUint16(22,1,true);
   dv.setUint32(24,RATE,true);dv.setUint32(28,PER_SEC,true);dv.setUint16(32,2,true);dv.setUint16(34,16,true);
   put(36,"data");dv.setUint32(40,n,true);
-  out.set(bytes.subarray(info.at+start,info.at+info.len),44);
+  out.set(bytes.subarray(info.at+start,info.at+start+n),44);
   return out;
 }
 // Peak per 20 ms, 0-255, read sparsely so a long voice stays cheap.
@@ -63,19 +65,38 @@ function spec(src,m4a,wav){
     "-map","0:a:0","-vn","-c:a","aac","-b:a","192k","-movflags","+faststart",m4a,
     "-map","0:a:0","-vn","-ac","1","-ar",String(RATE),"-c:a","pcm_s16le",wav]};
 }
+// The video's own sound, copied as it is when it is already AAC (seconds, not minutes).
+function copySpec(src,m4a,wav){
+  return {program:"ffmpeg",timeout:300,args:["-nostdin","-hide_banner","-loglevel","error","-n",
+    "-protocol_whitelist","file","-i",src,
+    "-map","0:a:0","-vn","-c:a","copy","-movflags","+faststart",m4a,
+    "-map","0:a:0","-vn","-ac","1","-ar",String(RATE),"-c:a","pcm_s16le",wav]};
+}
+// A separated audio that was not touched (whole video, aligned, full volume) is the video's own sound:
+// the video then plays it itself, at full quality, and the extra player stays off.
+function same(x){
+  const vo=x&&x.voice;
+  if(!vo||!vo.separated||vo.muted||vo.volume!==100) return false;
+  let pos=0;
+  for(const it of track.items(vo).slice().sort((a,b)=>a.off-b.off)){
+    if(it.off!==it.skip||it.off>pos+60) return false;
+    pos=Math.max(pos,it.off+it.dur);
+  }
+  return pos>=x.d-150;
+}
 const wavOf=file=>file.replace(/\.m4a$/,".wav");
 function restore(saved,sid,d){
   if(!saved||typeof saved.file!=="string"||!new RegExp("^\\.rune-review/"+sid+"/audio/voz-\\d+\\.m4a$").test(saved.file)) return null;
-  if(![saved.off,saved.dur,saved.volume].every(Number.isSafeInteger)||saved.dur<200||saved.off<0||saved.off>=d||
-    saved.volume<0||saved.volume>100||typeof saved.muted!=="boolean") return null;
-  return {file:saved.file,off:saved.off,dur:saved.dur,volume:saved.volume,muted:saved.muted};
+  if(!Number.isSafeInteger(saved.volume)||saved.volume<0||saved.volume>100||typeof saved.muted!=="boolean") return null;
+  const items=track.restore(saved,d);
+  return items?{file:saved.file,items,volume:saved.volume,muted:saved.muted,...(saved.separated===true?{separated:true}:{})}:null;
 }
-const serialize=x=>x.voice?{file:x.voice.file,off:x.voice.off,dur:x.voice.dur,volume:x.voice.volume,muted:x.voice.muted}:undefined;
+const serialize=x=>x.voice?{file:x.voice.file,items:track.items(x.voice).map(i=>({off:i.off,dur:i.dur,skip:i.skip})),volume:x.voice.volume,muted:x.voice.muted,...(x.voice.separated?{separated:true}:{})}:undefined;
 // What the exporter needs, or null when there is nothing to mix.
-const forExport=x=>x.voice&&!x.voice.muted?{file:x.dir+"/"+x.voice.file,off:x.voice.off,dur:x.voice.dur,volume:x.voice.volume}:null;
+const forExport=x=>x.voice&&!x.voice.muted?{file:x.dir+"/"+x.voice.file,items:track.items(x.voice),volume:x.voice.volume}:null;
 
 exports.parse=parse;exports.slice=slice;exports.envelope=envelope;exports.peak=peak;exports.spec=spec;
-exports.restore=restore;exports.serialize=serialize;exports.forExport=forExport;exports.extensions=extensions;
+exports.same=same;exports.restore=restore;exports.serialize=serialize;exports.forExport=forExport;exports.extensions=extensions;
 
 exports.create=({get,refresh,rate=()=>1})=>{
   const sys=get("System"),video=get("Video");
@@ -84,13 +105,14 @@ exports.create=({get,refresh,rate=()=>1})=>{
     const p=x&&x.vp;
     if(p&&p.on){p.on=false;p.n++;try{audio().Stop();}catch(_){}}
   }
-  function start(x,vo,t,now){
+  function start(x,vo,it,t,now){
     const p=x.vp;
     try{audio().Stop();}catch(_){}
-    const bytes=slice(vo.data,vo.info,t-vo.off);
+    const left=it.off+it.dur-t,chunk=left>CHUNK+1000?CHUNK:0;
+    const bytes=slice(vo.data,vo.info,t-it.off+it.skip,chunk);
     if(!bytes){p.on=false;return;}
     const tok=++p.n;
-    p.on=true;p.t=t;p.at=now;
+    p.on=true;p.t=t;p.at=now;p.item=it;p.len=chunk||Infinity;
     const fail=()=>{if(p.n===tok&&p.on){p.on=false;x.message="No se pudo reproducir el audio.";refresh();}};
     try{
       const r=audio().PlayBytesAsync(bytes,"audio/wav",{volume:vo.volume/100});
@@ -101,13 +123,14 @@ exports.create=({get,refresh,rate=()=>1})=>{
   // leaves, pauses or jumps, and re-align if the two drift apart.
   function sync(x){
     const p=x.vp||(x.vp={on:false,n:0}),vo=x.voice;
-    if(!vo||!vo.data||vo.muted||x.busy||!x.valid()||rate()!==1) return halt(x);
+    if(!vo||!vo.data||vo.muted||x.busy||!x.valid()||rate()!==1||same(x)) return halt(x);
     const s=video.State(x.v);
     if(!s||!s.playing) return halt(x);
     const t=Math.round(s.time*1000),now=sys.Now();
-    if(t<vo.off||t>=vo.off+vo.dur-60) return halt(x);
-    if(p.on&&Math.abs(t-(p.t+(now-p.at)))<350) return;
-    start(x,vo,t,now);
+    const list=track.own(vo),k=track.at(list,t,60);
+    if(k<0) return halt(x);
+    if(p.on&&p.item===list[k]&&Math.abs(t-(p.t+(now-p.at)))<350&&now-p.at<p.len-1500) return;
+    start(x,vo,list[k],t,now);
   }
   async function open(x){
     const vo=x.voice,ws=get("Workspace");
@@ -147,17 +170,74 @@ exports.create=({get,refresh,rate=()=>1})=>{
       if(!x.valid()) return;
       const info=parse(bytes),dur=Math.floor(info.len/PER_SEC*1000);
       if(dur<200) throw Error("El audio es demasiado corto.");
-      x.voice={file:m4a,off:clamp(at,0,Math.max(0,x.d-80)),dur,volume:100,muted:false,data:bytes,info,env:envelope(bytes,info)};
+      x.voice={file:m4a,items:[{off:clamp(at,0,Math.max(0,x.d-80)),dur,skip:0}],sel:0,volume:100,muted:false,data:bytes,info,env:envelope(bytes,info)};
+      if(x.targets) x.targets.a2=true;
       x.rev++;x.message="Audio agregado.";
     }catch(err){x.message=String(err.message||err);}
     finally{x.busy=false;if(x.valid()) refresh();}
   }
-  function here(x,at){
-    if(!x.voice) return;
-    halt(x);x.voice.off=clamp(at,0,Math.max(0,x.d-80));x.rev++;x.message="";
+  // Pulls the sound out of the video itself onto the extra audio track, from 0:00.
+  async function separate(x){
+    if(x.busy||x.voice||!x.valid()) return;
+    const ws=get("Workspace"),proc=get("Process"),src=x.dir+"/"+x.file;
+    x.busy=true;x.message="Separando audio…";refresh();
+    try{
+      const root=".rune-review/"+x.sid+"/audio";
+      const made=await ws.CreateDirAsync(root,{recursive:true});
+      if(!x.valid()) return;
+      if(!made.ok&&!(await ws.StatAsync(root)).isDir) throw Error("No se pudo crear la carpeta del audio.");
+      const stamp=sys.Now(),m4a=root+"/voz-"+stamp+".m4a",wav=root+"/voz-"+stamp+".wav";
+      let r=await proc.RunAsync(copySpec(src,x.dir+"/"+m4a,x.dir+"/"+wav));
+      if(!x.valid()) return;
+      if(!r.ok||r.stderr||!(await ws.StatAsync(m4a)).size){
+        // not AAC (or not copyable): encode it instead, slower
+        const full=spec(src,x.dir+"/"+m4a,x.dir+"/"+wav);
+        r=await proc.RunAsync({...full,args:full.args.map(a=>a==="-n"?"-y":a)});   // overwrite what the first try left
+        if(!x.valid()) return;
+        if(!r.ok||r.stderr) throw Error("Este video no tiene audio para separar.");
+      }
+      const stat=await ws.StatAsync(wav);
+      if(!x.valid()) return;
+      if(!stat.exists||stat.size<=44) throw Error("Este video no tiene audio para separar.");
+      if(stat.size>MAX_SEP) throw Error("El audio dura más de 2 horas.");
+      const bytes=await ws.ReadBytesAsync(wav);
+      if(!x.valid()) return;
+      const info=parse(bytes),dur=Math.min(x.d,Math.floor(info.len/PER_SEC*1000));
+      if(dur<200) throw Error("El audio es demasiado corto.");
+      x.voice={file:m4a,items:[{off:0,dur,skip:0}],sel:0,volume:100,muted:false,separated:true,data:bytes,info,env:envelope(bytes,info)};
+      if(x.targets) x.targets.a2=true;
+      x.rev++;x.message="Audio separado: ahora es la pista de audio extra.";
+    }catch(err){x.message=String(err.message||err);}
+    finally{x.busy=false;if(x.valid()) refresh();}
+  }
+  // Pieces: the selected one moves to the playhead, a cut splits the piece under it, a piece can be dropped.
+  function put(x,k,off){
+    const vo=x.voice;
+    if(!vo) return false;
+    const r=track.move(track.own(vo),k,off,x.d);
+    if(!r) return false;
+    halt(x);vo.items=r.list;vo.sel=r.index;x.rev++;x.message="";sync(x);
+    return true;
+  }
+  function here(x,at){const vo=x.voice;if(vo) put(x,track.picked(vo,track.own(vo)),at);}
+  function split(x,at){
+    const vo=x.voice,r=vo&&track.split(track.own(vo),at);
+    if(!r) return false;
+    halt(x);vo.items=r.list;vo.sel=r.index;x.rev++;x.message="";sync(x);
+    return true;
+  }
+  function select(x,k){const vo=x.voice;if(vo&&track.own(vo)[k]) vo.sel=k;}
+  function removePiece(x,k){
+    const vo=x.voice;
+    if(!vo) return;
+    const list=track.own(vo);
+    k=k===undefined?track.picked(vo,list):k;
+    if(!list[k]) return;
+    if(list.length===1) return remove(x);
+    halt(x);vo.items=track.drop(list,k);vo.sel=Math.min(k,vo.items.length-1);x.rev++;x.message="";sync(x);
   }
   function remove(x){halt(x);x.voice=null;x.rev++;x.message="Audio quitado.";}
-  function mute(x){if(!x.voice) return;halt(x);x.voice.muted=!x.voice.muted;x.rev++;}
-  function volume(x,v){if(!x.voice) return;halt(x);x.voice.volume=clamp(v,0,100);x.voice.muted=false;x.rev++;}
-  return {sync,halt,open,add,here,remove,mute,volume};
+  function mute(x){if(!x.voice) return;halt(x);x.voice.muted=!x.voice.muted;x.rev++;sync(x);}
+  function volume(x,v){if(!x.voice) return;halt(x);x.voice.volume=clamp(v,0,100);x.voice.muted=false;x.rev++;sync(x);}
+  return {sync,halt,open,add,separate,here,put,split,select,removePiece,remove,mute,volume};
 };

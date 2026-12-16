@@ -44,7 +44,13 @@ const names={
   "cover-mute": "Silenciar video de arriba",
   "cover-unmute": "Activar sonido del video de arriba",
   "cover-less": "Bajar volumen del video de arriba",
-  "cover-more": "Subir volumen del video de arriba"
+  "cover-more": "Subir volumen del video de arriba",
+  "audio-split": "Separar el audio del video · sacar el sonido a su propia pista",
+  "audio-join": "Juntar el audio con el video",
+  "subs-add": "Agregar subtítulos · T",
+  "subs-remove": "Quitar subtítulos",
+  "subs-hide": "Ocultar subtítulos sobre el video",
+  "subs-show": "Mostrar subtítulos sobre el video"
 };
 exports.props=key=>({variant:"ghost",icon:"ed-"+key,label:names[key].split(" · ")[0],help:names[key],w:32,h:32});
 // Buttons never take the keyboard: Enter and Space belong to playback, so a

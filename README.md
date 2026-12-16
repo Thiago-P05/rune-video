@@ -26,6 +26,28 @@ En **Más** encontrás la vista previa, el guardado, el volumen y el orden. El v
 
 Admite un original por montaje, hasta 32 fragmentos de al menos 80 ms, y 32 proyectos por chat en el almacenamiento de Rune. Para editar por chat, dejá el montaje visible. La herramienta edit_montage permite inspeccionar, cambiar y guardar el montaje; la exportación es manual.
 
+## Pistas, selección y fragmentos
+
+La línea de tiempo muestra siempre, de arriba hacia abajo: subtítulos (T, todavía vacía), video encima, el video original, el sonido original y el audio extra. Las pistas vacías son negras con puntitos grises. A la izquierda, cada pista tiene su ícono (T, cámara, nota).
+
+El **ícono de cada pista es su interruptor**: blanco = seleccionada, gris = sin seleccionar. El corte (**C** o **R**, o el botón Recortar) solo toca las pistas seleccionadas. Al abrir, solo están seleccionadas las del original (V1 y A1); al agregar un video encima o un audio extra, su pista se selecciona sola. V1 y A1 son un mismo bloque: si cualquiera está seleccionada se corta el original entero. Sin ninguna seleccionada el corte avisa.
+
+El video encima y el audio extra se componen de **fragmentos**. Cortar una de esas pistas parte el fragmento que está bajo el cabezal (a más de 80 ms de sus bordes). Un clic en un fragmento lo selecciona (borde amarillo), arrastrarlo lo mueve en el tiempo sin superponerse a otro, y **D** o Eliminar lo quita (si era el último, quita la pista). El botón «Video aquí» / «Audio aquí» pone el fragmento seleccionado en el cabezal. Todo se guarda con el proyecto y se exporta.
+
+## Separar el audio
+
+En la barra de abajo (al lado del micrófono y la cámara), «Separar audio» saca el sonido del video a su propia pista (A2, audio extra) desde 0:00 y deja mudo el sonido del video original. Tarda unos segundos (copia el AAC sin recodificar; si el video no es AAC lo recodifica y tarda más). Desde ahí V1 y A2 se cortan, se mueven y se eliminan por separado según qué pista tengas seleccionada. «Juntar audio» lo devuelve al video. Con 1,5× / 2× el audio extra (separado o agregado) suena igual: lo reproduce la página rápida junto al video, a la misma velocidad, respetando sus fragmentos y su volumen. Si el servidor de velocidad ya estaba encendido antes de actualizar el plugin, apagalo y encendelo de nuevo (el botón del punto verde). Al exportar, el original va mudo y se mezcla la pista A2.
+
+## Subtítulos
+
+La pista **T** muestra las frases de una transcripción. Se carga tocando el ícono T (o el botón «Subtítulos» de Más herramientas, o la tecla **T**) y eligiendo un archivo: la transcripción por palabras que genera la herramienta de edición (`.json`, la de `transcripts/`), o un `.srt` / `.vtt`. El archivo se copia al proyecto, se agrupa en frases de hasta 42 letras y se guarda con el proyecto. La frase que toca el cabezal se ve sobre el video, también ampliado. En Más herramientas se pueden ocultar sobre el video o quitar. Importante: los tiempos del archivo tienen que ser los del video que está abierto. Todavía **no** se queman en el MP4 exportado.
+
+Mientras el audio separado esté **sin tocar** (todo el video, alineado, volumen 100 %), el video reproduce su propio sonido a calidad completa y el reproductor extra queda apagado. En cuanto lo editás (borrás un tramo, lo movés, cambiás el volumen o lo silenciás), pasa a sonar la pista separada con una copia de vista previa de menor calidad (16 kHz, mono); el export siempre usa el audio original.
+
+## Ampliar el video
+
+El círculo en la esquina superior derecha del video (o la tecla **F**) lo agranda sobre todo el editor para verlo en grande. El mismo botón, **F** o **Esc** vuelven. El teclado sigue funcionando mientras está ampliado (Espacio, flechas, C, etc.). Ampliado, aparece abajo una barra de tiempo (tiempo actual, riel y duración): se toca o se arrastra para moverse por el video. En la vista normal no está.
+
 ## Teclado y velocidad
 
 Tocá o arrastrá sobre la línea de tiempo, incluso cuando se estén generando las imágenes. Con la pista enfocada: Espacio reproduce o pausa, ←/→ mueve 0,1 s (Mayús: 5 s), +/− cambia el zoom. C o R corta, D o Supr elimina, Z/Y deshace o rehace, M marca en el chat, S alterna silencio del clip, P reproduce el montaje, G guarda el proyecto y E exporta.
@@ -85,3 +107,7 @@ A cada lado de la fila de clips hay dos botones: la flecha simple pasa al clip a
 ## Diseño «Riel» (0.16.0)
 
 Gris neutro estilo OpenCode, con amarillo solo en lo seleccionado. Arriba, el nombre del archivo y el estado de guardado («Guardado», «Guardando…»). La fila de transporte tiene reproducir/pausar (círculo claro de 44 px, como Espacio), marcar en el chat, velocidad y el tiempo «00:07 / 00:42» a la derecha. El cabezal es blanco y la barra de desplazamiento es fina y gris. Abajo, un dock con círculos de 40 px: [Recortar, Eliminar] | [Deshacer, Nota, Audio, Video encima] … [Exportar, invertido] [Más]. Los colores de las ondas de audio no cambian.
+
+## Íconos (0.23.0)
+
+Set nuevo, estilo redondeado y geométrico: trazo de 2,2 px con puntas y uniones redondas y relleno translúcido en las formas con volumen. Las definiciones están en `icons-poppins.cjs` (`node video/icons-poppins.cjs --apply` regenera los SVG) y la hoja de comparación en `iconos-poppins.html`. Los íconos anteriores quedaron en `icons-before-poppins/`.

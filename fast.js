@@ -7,7 +7,7 @@ exports.create=({get,refresh})=>{
   const old=require("./speed").create({get,refresh}), raw=old.video;
   let E=null; try{E=get("Embeds");}catch(_){}
   let orig,rate=1,em=null,info=null,infoAt=0,hold={until:0},gotMsg=0,msg="",busy=false,fallback=false;
-  let userMuted=false,userVol=1,skipJson="[]",queue=[],flushing=false,pollGen=0,pollT=null;
+  let userMuted=false,userVol=1,skipJson="[]",audioJson="null",queue=[],flushing=false,pollGen=0,pollT=null;
   const listeners=[], now=()=>get("System").Now();
   const live=()=>!!(em&&em.ready&&rate!==1);
   const active=v=>v===orig&&live();
@@ -109,7 +109,7 @@ exports.create=({get,refresh})=>{
     if(!w||!w.ok)throw Error("escritura");
     for(let attempt=0;attempt<2;attempt++){
       const port=20000+Math.floor(Math.random()*30000),token=Math.random().toString(36).slice(2,12);
-      const job=get("Process").Spawn({program:"node",args:[dir+"/"+rel,String(port),token,dir+"/"+file],timeout:7200});
+      const job=get("Process").Spawn({program:"node",args:[dir+"/"+rel,String(port),token,dir+"/"+file,dir+"/.rune-review/"+sid+"/audio"],timeout:7200});
       const mine={id:null,job,ready:false,dead:false};
       em=mine;
       job.WaitAsync().then(()=>{mine.dead=true;});
@@ -139,6 +139,7 @@ exports.create=({get,refresh})=>{
     hold={t,p:playing,until:now()+400};
     send("(v=>{v.currentTime="+t+";v.playbackRate="+next+";v.preservesPitch=true;v.volume="+userVol+";v.muted="+userMuted+";"+(playing?"v.play()":"v.pause()")+"})("+V+")");
     send("window.__setSkip("+skipJson+")");
+    send("window.__setAudio&&window.__setAudio("+audioJson+")");
     startPoll();fire();
   }
   function leave(){
@@ -201,7 +202,15 @@ exports.create=({get,refresh})=>{
     skipJson=j;
     if(live())send("window.__setSkip("+j+")");
   }
-  return {video,cycle,skips,server:serverState,stop,warm,available:usable,raw:old.raw,
+  // The extra audio track, played by the page itself beside the video (so it is heard at 1,5x / 2x too).
+  // spec: null or {file, pieces:[[off,dur,skip] in seconds], volume 0..1, muted}.
+  function audio(spec){
+    const j=JSON.stringify(spec||null);
+    if(j===audioJson)return;
+    audioJson=j;
+    if(live())send("window.__setAudio&&window.__setAudio("+j+")");
+  }
+  return {video,cycle,skips,audio,server:serverState,stop,warm,available:usable,raw:old.raw,
     rate:()=>live()?rate:old.rate(),
     handle:()=>old.handle(),
     embed:()=>live()?em.id:null,
