@@ -89,9 +89,9 @@ function restore(saved,sid,d){
   if(!saved||typeof saved.file!=="string"||!new RegExp("^\\.rune-review/"+sid+"/audio/voz-\\d+\\.m4a$").test(saved.file)) return null;
   if(!Number.isSafeInteger(saved.volume)||saved.volume<0||saved.volume>100||typeof saved.muted!=="boolean") return null;
   const items=track.restore(saved,d);
-  return items?{file:saved.file,items,volume:saved.volume,muted:saved.muted,...(saved.separated===true?{separated:true}:{})}:null;
+  return items?{file:saved.file,items,volume:saved.volume,muted:saved.muted,...(saved.separated===true?{separated:true}:{}),...(saved.swap===true?{swap:true}:{})}:null;
 }
-const serialize=x=>x.voice?{file:x.voice.file,items:track.items(x.voice).map(i=>({off:i.off,dur:i.dur,skip:i.skip})),volume:x.voice.volume,muted:x.voice.muted,...(x.voice.separated?{separated:true}:{})}:undefined;
+const serialize=x=>x.voice?{file:x.voice.file,items:track.items(x.voice).map(i=>({off:i.off,dur:i.dur,skip:i.skip})),volume:x.voice.volume,muted:x.voice.muted,...(x.voice.separated?{separated:true}:{}),...(x.voice.swap?{swap:true}:{})}:undefined;
 // What the exporter needs, or null when there is nothing to mix.
 const forExport=x=>x.voice&&!x.voice.muted?{file:x.dir+"/"+x.voice.file,items:track.items(x.voice),volume:x.voice.volume}:null;
 
@@ -146,12 +146,21 @@ exports.create=({get,refresh,rate=()=>1})=>{
       if(x.voice===vo){vo.failed=true;x.message="No se pudo leer el audio guardado.";}
     }finally{vo.loading=false;if(x.valid()) refresh();}
   }
-  async function add(x,at){
-    const ws=get("Workspace"),proc=get("Process");
+  // opt (from the agent): {src: file inside the project, swap: it replaces the video's own sound}; errors are thrown.
+  async function add(x,at,opt){
+    const ws=get("Workspace"),proc=get("Process"),strict=!!opt,swap=!!(opt&&opt.swap);
     let picked;
-    try{picked=await ws.PickFileAsync({title:"Elegí el audio",extensions});}
-    catch(_){x.message="No se pudo abrir el selector de archivos.";refresh();return;}
-    if(!x.valid()||!picked||typeof picked[0]!=="string"||!picked[0]||x.voice||x.busy) return;
+    if(strict){
+      if(!x.valid()) throw Error("Abrí Montaje en el chat de origen.");
+      if(x.busy) throw Error("Hay una tarea en curso; revisá con inspect.");
+      if(x.voice) throw Error("Ya hay audio extra. Usá replace:true para cambiarlo.");
+      if(!(await ws.StatAsync(x.dir+"/"+opt.src).catch(()=>null)||{}).exists) throw Error("Ese archivo no existe en el proyecto.");
+      picked=[x.dir+"/"+opt.src];
+    }else{
+      try{picked=await ws.PickFileAsync({title:"Elegí el audio",extensions});}
+      catch(_){x.message="No se pudo abrir el selector de archivos.";refresh();return;}
+      if(!x.valid()||!picked||typeof picked[0]!=="string"||!picked[0]||x.voice||x.busy) return;
+    }
     x.busy=true;x.message="Preparando audio…";refresh();
     try{
       const root=".rune-review/"+x.sid+"/audio";
@@ -165,15 +174,15 @@ exports.create=({get,refresh,rate=()=>1})=>{
       const stat=await ws.StatAsync(wav);
       if(!x.valid()) return;
       if(!stat.exists||stat.size<=44) throw Error("El archivo no tiene audio.");
-      if(stat.size>MAX) throw Error("El audio dura más de 15 minutos.");
+      if(stat.size>(swap?MAX_SEP:MAX)) throw Error(swap?"El audio dura más de 2 horas.":"El audio dura más de 15 minutos.");
       const bytes=await ws.ReadBytesAsync(wav);
       if(!x.valid()) return;
-      const info=parse(bytes),dur=Math.floor(info.len/PER_SEC*1000);
+      const info=parse(bytes),from=clamp(at,0,Math.max(0,x.d-80)),dur=Math.min(Math.floor(info.len/PER_SEC*1000),x.d-from);
       if(dur<200) throw Error("El audio es demasiado corto.");
-      x.voice={file:m4a,items:[{off:clamp(at,0,Math.max(0,x.d-80)),dur,skip:0}],sel:0,volume:100,muted:false,data:bytes,info,env:envelope(bytes,info)};
+      x.voice={file:m4a,items:[{off:from,dur,skip:0}],sel:0,volume:100,muted:false,...(swap?{swap:true}:{}),data:bytes,info,env:envelope(bytes,info)};
       if(x.targets) x.targets.a2=true;
-      x.rev++;x.message="Audio agregado.";
-    }catch(err){x.message=String(err.message||err);}
+      x.rev++;x.message=swap?"Audio mejorado agregado: reemplaza el sonido original.":"Audio agregado.";
+    }catch(err){x.message=String(err.message||err);if(strict) throw err;}
     finally{x.busy=false;if(x.valid()) refresh();}
   }
   // Pulls the sound out of the video itself onto the extra audio track, from 0:00.

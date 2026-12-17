@@ -68,12 +68,21 @@ exports.create=({get,refresh,rate=()=>1})=>{
       if(drift>80) r.Seek(h,want);
     }
   }
-  async function add(x,at){
-    const ws=get("Workspace"),proc=get("Process");
+  // opt (from the agent): {src: file inside the project}; errors are thrown.
+  async function add(x,at,opt){
+    const ws=get("Workspace"),proc=get("Process"),strict=!!opt;
     let picked;
-    try{picked=await ws.PickFileAsync({title:"Elegí el video que va encima",extensions});}
-    catch(_){x.message="No se pudo abrir el selector de archivos.";refresh();return;}
-    if(!x.valid()||!picked||typeof picked[0]!=="string"||!picked[0]||x.cover||x.busy) return;
+    if(strict){
+      if(!x.valid()) throw Error("Abrí Montaje en el chat de origen.");
+      if(x.busy) throw Error("Hay una tarea en curso; revisá con inspect.");
+      if(x.cover) throw Error("Ya hay un video encima. Usá replace:true para cambiarlo.");
+      if(!(await ws.StatAsync(x.dir+"/"+opt.src).catch(()=>null)||{}).exists) throw Error("Ese archivo no existe en el proyecto.");
+      picked=[x.dir+"/"+opt.src];
+    }else{
+      try{picked=await ws.PickFileAsync({title:"Elegí el video que va encima",extensions});}
+      catch(_){x.message="No se pudo abrir el selector de archivos.";refresh();return;}
+      if(!x.valid()||!picked||typeof picked[0]!=="string"||!picked[0]||x.cover||x.busy) return;
+    }
     x.busy=true;x.message="Preparando video…";refresh();
     try{
       const root=".rune-review/"+x.sid+"/cover";
@@ -100,7 +109,7 @@ exports.create=({get,refresh,rate=()=>1})=>{
       x.cover={file:rel,items:[{off:clamp(at,0,Math.max(0,x.d-80)),dur:info.dur,skip:0}],sel:0,volume:100,muted:false,hasAudio:info.hasAudio};
       if(x.targets) x.targets.v2=true;
       x.rev++;x.message="Video agregado.";
-    }catch(err){x.message=String(err.message||err);}
+    }catch(err){x.message=String(err.message||err);if(strict) throw err;}
     finally{x.busy=false;if(x.valid()) refresh();}
   }
   // Pieces: the selected one moves to the playhead, a cut splits the piece under it, a piece can be dropped.

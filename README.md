@@ -111,3 +111,13 @@ Gris neutro estilo OpenCode, con amarillo solo en lo seleccionado. Arriba, el no
 ## Íconos (0.23.0)
 
 Set nuevo, estilo redondeado y geométrico: trazo de 2,2 px con puntas y uniones redondas y relleno translúcido en las formas con volumen. Las definiciones están en `icons-poppins.cjs` (`node video/icons-poppins.cjs --apply` regenera los SVG) y la hoja de comparación en `iconos-poppins.html`. Los íconos anteriores quedaron en `icons-before-poppins/`.
+
+## Para el agente: cargar audio o video en las pistas extra
+
+La herramienta `edit_montage` (siempre con `inspect` primero y reenviando `file` y `revision`) acepta:
+
+- `add_audio` con `source` (ruta relativa del proyecto): pone un audio ya existente en la pista de audio extra desde `start` ms (0 por defecto). Por defecto silencia el sonido original del video (audio mejorado); con `replace_original:false` se mezcla. Con `replace:true` cambia el audio que ya hubiera.
+- `add_video` con `source`: lo mismo para un video que va encima.
+- `remove_audio` / `remove_video`: los quitan (el sonido original vuelve).
+
+`inspect` ahora informa `audio`, `videoOnTop`, `busy` y `message`. Si la carga tarda más de 30 s, la herramienta falla por tiempo pero sigue: revisar con `inspect`.

@@ -140,10 +140,11 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
   const C=cover.create({get,refresh,rate});
   const S=subs.create({get,refresh});
   // The video's own sound stays off only while a separated audio really replaces it.
-  const sepMute=x=>!!(x&&x.voice&&x.voice.separated&&!voice.same(x));
+  const sepMute=x=>!!(x&&x.voice&&(x.voice.swap||(x.voice.separated&&!voice.same(x))));
   // Keeps the picture's own sound in step with that: off while the separated audio plays, back on when it is untouched.
   function syncSep(x){
-    if(!x||!x.voice||!x.voice.separated||!x.valid()) return;
+    if(x&&!x.voice&&x.sepMuted&&x.valid()){video.SetMuted(x.v,!!x.muted);x.sepMuted=false;return;}   // the replacing audio is gone
+    if(!x||!x.voice||!(x.voice.separated||x.voice.swap)||!x.valid()) return;
     const st=video.State(x.v),want=sepMute(x);
     if(want&&!st.muted){video.SetMuted(x.v,true);x.sepMuted=true;}
     else if(!want&&x.sepMuted&&st.muted){video.SetMuted(x.v,false);x.sepMuted=false;}
@@ -279,10 +280,32 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
     x.savedVersion=version;x.savedRev=x.rev;
     if(!quiet) x.message="Proyecto guardado en este chat.";
   }
+  const summary=t=>t?{file:t.file,pieces:track.items(t).map(i=>({start:i.off,duration:i.dur,from:i.skip})),volume:t.volume,muted:t.muted,...(t.swap?{replacesOriginal:true}:{})}:null;
+  async function load(a,x){
+    const swap=a.action==="add_audio",V2=swap?V:C,cur=swap?x.voice:x.cover;
+    if(cur&&a.replace===true){
+      if(x.busy) throw Error("Hay una tarea en curso; revisá con inspect.");
+      V2.remove(x);
+    }
+    const at=Number.isSafeInteger(a.start)?a.start:0;
+    await V2.add(x,at,{src:a.source,swap:swap&&a.replace_original!==false});
+    if(swap&&x.voice) V.open(x).catch(()=>{});
+    syncSep(x);
+    refresh();
+  }
   function command(a,p){
     const x=e;
     if(!live(x)||x.sid!==p.sessionId||x.dir!==p.directory) throw Error("Abrí Montaje en el chat de origen.");
     const m=x.m;
+    if(a.action==="add_audio"||a.action==="add_video"||a.action==="remove_audio"||a.action==="remove_video"){
+      if(x.busy||a.file!==x.file||a.revision!==x.rev) throw Error("Revisá el montaje actual con inspect.");
+      stop();x.confirm=false;
+      const done=()=>({file:x.file,revision:x.rev,selected:m.index+1,clips:m.clips,audio:summary(x.voice),videoOnTop:summary(x.cover),message:x.message});
+      if(a.action==="remove_audio"){if(!x.voice) throw Error("No hay audio extra.");V.remove(x);syncSep(x);refresh();return done();}
+      if(a.action==="remove_video"){if(!x.cover) throw Error("No hay video encima.");C.remove(x);refresh();return done();}
+      if(typeof a.source!=="string") throw Error("Falta source: ruta del archivo dentro del proyecto.");
+      return load(a,x).then(done);
+    }
     if(a.action!=="inspect"){
       if(x.busy||a.file!==x.file||a.revision!==x.rev) throw Error("Revisá el montaje actual con inspect.");
       stop();x.confirm=false;
@@ -297,7 +320,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
       }
       refresh();
     }
-    return {file:x.file,revision:x.rev,selected:m.index+1,clips:m.clips};
+    return {file:x.file,revision:x.rev,selected:m.index+1,clips:m.clips,busy:!!x.busy,audio:summary(x.voice),videoOnTop:summary(x.cover),message:x.message||""};
   }
   async function exportCopy(x){
     const ws=get("Workspace"),proc=get("Process");
@@ -327,7 +350,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
       if(vs&&!(await ws.StatAsync(x.voice.file)).size) throw Error("No se encontró el audio agregado.");
       if(!live(x)) return;
       const has=!!probe.stdout.trim();
-      const clips=x.voice&&x.voice.separated?x.m.clips.map(c=>({...c,muted:true})):x.m.clips;
+      const clips=x.voice&&(x.voice.separated||x.voice.swap)?x.m.clips.map(c=>({...c,muted:true})):x.m.clips;
       let job=render(src,x.dir+"/"+out,clips,x.d,has,vs,cs,vinfo),script=null;
       if(x.m.clips.length>12){
         script=".rune-review/"+x.sid+"/export-"+get("System").Now()+".filtergraph";
@@ -467,7 +490,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
           ...(noteEditor?[btn("note","Nota",toggleNote,false,big)]:[]),
           ...(x.voice?[]:[btn("voice-add","Audio",()=>V.add(x,Math.round(video.State(v).time*1000)),false,big)]),
           ...(x.cover?[]:[btn("cover-add","Video encima",()=>C.add(x,Math.round(video.State(v).time*1000)),false,big)]),
-          ...(!x.voice?[btn("audio-split","Separar audio",()=>V.separate(x),false,big)]:x.voice.separated?[btn("audio-join","Juntar audio",()=>{V.remove(x);video.SetMuted(x.v,false);},false,big)]:[]),
+          ...(!x.voice?[btn("audio-split","Separar audio",()=>V.separate(x),false,big)]:(x.voice.separated||x.voice.swap)?[btn("audio-join",x.voice.swap?"Volver al audio original":"Juntar audio",()=>{V.remove(x);video.SetMuted(x.v,false);},false,big)]:[]),
           ui.box({key:"dock-gap",grow:1,h:1}),
           ...(x.output?[btn("folder","Ver carpeta",()=>get("System").Reveal(dir+"/"+x.output),false,big)]:[]),
           btn("export","Exportar",()=>exportCopy(x),false,{dia:26,solid:true}),

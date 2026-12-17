@@ -90,13 +90,16 @@ module.exports=plugin.defineWindow(ctx=>{
   });
   ctx.AddCommand({id,title:"Abrir "+title,slash:{name:id},run:()=>layout.OpenPanel(id)});
   if(!ctx.AddMcpTool({name:"edit_montage",
-    description:"Edita el montaje visible de este chat. Primero inspect. Clips y destino desde 1. split: value en ms absolutos del original. move: value destino. volume: value 0–100. mute alterna. save guarda el proyecto sin exportar. Reenviar file y revision actuales en cada cambio.",
+    description:"Edita el montaje visible de este chat. Primero inspect. Clips y destino desde 1. split: value en ms absolutos del original. move: value destino. volume: value 0–100. mute alterna. save guarda el proyecto sin exportar. add_audio: carga un audio ya existente del proyecto (source, ruta relativa) en la pista de audio extra desde start ms (por defecto 0); por defecto reemplaza el sonido original del video (replace_original:false para mezclarlo); replace:true cambia el audio que ya hubiera. add_video: igual para un video que va encima. remove_audio/remove_video los quitan. Las cargas tardan unos segundos: si falla por tiempo, revisá con inspect (busy, audio, videoOnTop). Reenviar file y revision actuales en cada cambio.",
     inputSchema:{type:"object",required:["action"],properties:{
-      action:{type:"string",enum:["inspect","split","delete","move","select","volume","mute","undo","redo","save"]},
-      file:{type:"string"},revision:{type:"integer"},clip:{type:"integer"},value:{type:"integer"}
+      action:{type:"string",enum:["inspect","split","delete","move","select","volume","mute","undo","redo","save","add_audio","add_video","remove_audio","remove_video"]},
+      file:{type:"string"},revision:{type:"integer"},clip:{type:"integer"},value:{type:"integer"},
+      source:{type:"string"},start:{type:"integer",minimum:0},replace:{type:"boolean"},replace_original:{type:"boolean"}
     }},
     call(args,p){
       if(!p||!matches(p)) throw Error("Montaje no disponible en este chat.");
+      if(args.action==="add_audio") args={...args,source:path(args.source,/\.(wav|mp3|m4a|aac|ogg|opus|flac|wma|webm|mp4|mov|mkv)$/i)};
+      if(args.action==="add_video") args={...args,source:path(args.source,/\.(mp4|mov|m4v|webm|mkv|avi)$/i)};
       return view.command(args,{sessionId:p.sessionId,directory:norm(p.directory)});
     }})) throw Error("No se pudo registrar edit_montage");
   if(!ctx.AddMcpTool({name:"review_"+id,description,inputSchema,call(args,p){
