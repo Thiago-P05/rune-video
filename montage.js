@@ -140,14 +140,19 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
   const C=cover.create({get,refresh,rate});
   const S=subs.create({get,refresh});
   // The video's own sound stays off only while a separated audio really replaces it.
-  const sepMute=x=>!!(x&&x.voice&&(x.voice.swap||(x.voice.separated&&!voice.same(x))));
+  const sepMute=x=>!!(x&&x.voice&&x.voice.separated&&!voice.same(x));
+  // The picture's own sound is off when the A1 speaker is off or a separated audio really replaces it.
+  const origMute=x=>!!(x&&(x.aMute||sepMute(x)));
   // Keeps the picture's own sound in step with that: off while the separated audio plays, back on when it is untouched.
   function syncSep(x){
-    if(x&&!x.voice&&x.sepMuted&&x.valid()){video.SetMuted(x.v,!!x.muted);x.sepMuted=false;return;}   // the replacing audio is gone
-    if(!x||!x.voice||!(x.voice.separated||x.voice.swap)||!x.valid()) return;
-    const st=video.State(x.v),want=sepMute(x);
+    if(!x||!x.valid()||!x.m) return;
+    // An improved audio that replaced the original is gone: the original sound comes back.
+    if(x.voice&&x.voice.swap) x.hadSwap=true;
+    else if(x.hadSwap&&!x.voice){x.hadSwap=false;if(x.aMute){x.aMute=false;x.rev++;}}
+    const st=video.State(x.v),want=origMute(x),cl=x.m.clips[x.m.index];
     if(want&&!st.muted){video.SetMuted(x.v,true);x.sepMuted=true;}
-    else if(!want&&x.sepMuted&&st.muted){video.SetMuted(x.v,false);x.sepMuted=false;}
+    else if(!want&&x.sepMuted&&st.muted){video.SetMuted(x.v,!!(cl&&cl.muted));x.sepMuted=false;}
+    else if(!want&&x.sepMuted) x.sepMuted=false;
   }
   let e=null;
   const live=x=>!!x&&e===x&&x.valid();
@@ -155,7 +160,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
     if(e) V.halt(e);
     if(!e||!e.play) return;
     const x=e;x.play=false;
-    video.Pause(x.v);video.SetVolume(x.v,x.volume);video.SetMuted(x.v,x.muted||sepMute(x));
+    video.Pause(x.v);video.SetVolume(x.v,x.volume);video.SetMuted(x.v,x.muted||origMute(x));
     refresh();
   }
   function reset(){
@@ -204,7 +209,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
     try{
       x.play=true;x.n=n;x.entered=false;x.origin=video.State(x.v).time;
       video.Pause(x.v);
-      video.SetVolume(x.v,c.volume/100);video.SetMuted(x.v,c.muted||sepMute(x));
+      video.SetVolume(x.v,c.volume/100);video.SetMuted(x.v,c.muted||origMute(x));
       video.Seek(x.v,c.a/1000);
       const pos=Math.round(video.State(x.v).time*1000);
       x.entered=pos>=c.a-40&&pos<c.b;
@@ -276,9 +281,27 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
     if(others.length>=32) throw Error("Límite de proyectos de este chat.");
     const version=(x.savedVersion||0)+1;
     const vs=voice.serialize(x),cs=cover.serialize(x),ss=subs.serialize(x);
-    store.Set(x.sid,[...others,{dir:x.dir,file:x.file,d:x.d,clips:x.m.clips,version,...(vs?{voice:vs}:{}),...(cs?{cover:cs}:{}),...(ss?{subs:ss}:{})}]);
+    store.Set(x.sid,[...others,{dir:x.dir,file:x.file,d:x.d,clips:x.m.clips,version,...(x.aMute?{aMute:true}:{}),...(vs?{voice:vs}:{}),...(cs?{cover:cs}:{}),...(ss?{subs:ss}:{})}]);
     x.savedVersion=version;x.savedRev=x.rev;
     if(!quiet) x.message="Proyecto guardado en este chat.";
+  }
+  // The speaker of each audio track (A1 the video's own sound, A2 the extra audio, V2 the sound of the video on top).
+  function muteMarks(){
+    const x=e;
+    if(!x||!x.m) return null;
+    return {a1:origMute(x),a2:!!(x.voice&&x.voice.muted),v2:!!(x.cover&&x.cover.muted),hasA2:!!x.voice,hasV2:!!(x.cover&&x.cover.hasAudio)};
+  }
+  function toggleMute(k){
+    const x=e;
+    if(!live(x)||x.busy) return;
+    if(k==="a1"){
+      if(sepMute(x)){x.message="Está silenciado porque el audio separado lo reemplaza. Usá «Juntar audio» para oírlo.";refresh();return;}
+      stop();x.aMute=!x.aMute;x.rev++;x.message="";syncSep(x);
+      video.SetMuted(x.v,!!(x.aMute||x.m.clips[x.m.index].muted));
+    }else if(k==="a2"&&x.voice){stop();V.mute(x);x.message="";}
+    else if(k==="v2"&&x.cover&&x.cover.hasAudio){stop();C.mute(x);x.message="";}
+    else return;
+    refresh();
   }
   const summary=t=>t?{file:t.file,pieces:track.items(t).map(i=>({start:i.off,duration:i.dur,from:i.skip})),volume:t.volume,muted:t.muted,...(t.swap?{replacesOriginal:true}:{})}:null;
   async function load(a,x){
@@ -289,7 +312,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
     }
     const at=Number.isSafeInteger(a.start)?a.start:0;
     await V2.add(x,at,{src:a.source,swap:swap&&a.replace_original!==false});
-    if(swap&&x.voice) V.open(x).catch(()=>{});
+    if(swap&&x.voice){V.open(x).catch(()=>{});if(x.voice.swap&&!x.aMute){x.aMute=true;x.rev++;}}
     syncSep(x);
     refresh();
   }
@@ -297,10 +320,19 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
     const x=e;
     if(!live(x)||x.sid!==p.sessionId||x.dir!==p.directory) throw Error("Abrí Montaje en el chat de origen.");
     const m=x.m;
-    if(a.action==="add_audio"||a.action==="add_video"||a.action==="remove_audio"||a.action==="remove_video"){
+    if(a.action==="add_audio"||a.action==="add_video"||a.action==="remove_audio"||a.action==="remove_video"||a.action==="mute_track"){
       if(x.busy||a.file!==x.file||a.revision!==x.rev) throw Error("Revisá el montaje actual con inspect.");
       stop();x.confirm=false;
-      const done=()=>({file:x.file,revision:x.rev,selected:m.index+1,clips:m.clips,audio:summary(x.voice),videoOnTop:summary(x.cover),message:x.message});
+      const done=()=>({file:x.file,revision:x.rev,selected:m.index+1,clips:m.clips,audio:summary(x.voice),videoOnTop:summary(x.cover),originalMuted:origMute(x),message:x.message});
+      if(a.action==="mute_track"){
+        const k={original:"a1",audio:"a2",video:"v2"}[a.track],mk=muteMarks();
+        if(!k) throw Error("track: original, audio o video.");
+        if(k==="a2"&&!x.voice) throw Error("No hay audio extra.");
+        if(k==="v2"&&!(x.cover&&x.cover.hasAudio)) throw Error("No hay video encima con sonido.");
+        if(k==="a1"&&sepMute(x)) throw Error("El original está silenciado por el audio separado; usá remove_audio.");
+        if(mk[k]!==(a.muted!==false)) toggleMute(k);
+        return done();
+      }
       if(a.action==="remove_audio"){if(!x.voice) throw Error("No hay audio extra.");V.remove(x);syncSep(x);refresh();return done();}
       if(a.action==="remove_video"){if(!x.cover) throw Error("No hay video encima.");C.remove(x);refresh();return done();}
       if(typeof a.source!=="string") throw Error("Falta source: ruta del archivo dentro del proyecto.");
@@ -320,7 +352,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
       }
       refresh();
     }
-    return {file:x.file,revision:x.rev,selected:m.index+1,clips:m.clips,busy:!!x.busy,audio:summary(x.voice),videoOnTop:summary(x.cover),message:x.message||""};
+    return {file:x.file,revision:x.rev,selected:m.index+1,clips:m.clips,busy:!!x.busy,audio:summary(x.voice),videoOnTop:summary(x.cover),originalMuted:origMute(x),message:x.message||""};
   }
   async function exportCopy(x){
     const ws=get("Workspace"),proc=get("Process");
@@ -350,7 +382,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
       if(vs&&!(await ws.StatAsync(x.voice.file)).size) throw Error("No se encontró el audio agregado.");
       if(!live(x)) return;
       const has=!!probe.stdout.trim();
-      const clips=x.voice&&(x.voice.separated||x.voice.swap)?x.m.clips.map(c=>({...c,muted:true})):x.m.clips;
+      const clips=x.aMute||(x.voice&&x.voice.separated)?x.m.clips.map(c=>({...c,muted:true})):x.m.clips;
       let job=render(src,x.dir+"/"+out,clips,x.d,has,vs,cs,vinfo),script=null;
       if(x.m.clips.length>12){
         script=".rune-review/"+x.sid+"/export-"+get("System").Now()+".filtergraph";
@@ -376,7 +408,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
       const saved=store.Get(sid).find(p=>p.dir===dir&&p.file===file);
       if(saved&&saved.d!==d){
         e={v,sid,file,dir,valid,d,rev:get("System").Now(),noAuto:true,m:make(d),message:"El original cambió. Usá otro nombre para guardar sin reemplazar el proyecto."};
-      } else e={v,sid,file,dir,valid,d,rev:get("System").Now(),savedVersion:saved&&saved.version,m:make(d,saved&&saved.clips),voice:saved?voice.restore(saved.voice,sid,d):null,cover:saved?cover.restore(saved.cover,sid,d):null,subs:saved?subs.restore(saved.subs,sid):null,message:saved?"Proyecto recuperado.":""};
+      } else e={v,sid,file,dir,valid,d,rev:get("System").Now(),savedVersion:saved&&saved.version,m:make(d,saved&&saved.clips),voice:saved?voice.restore(saved.voice,sid,d):null,cover:saved?cover.restore(saved.cover,sid,d):null,subs:saved?subs.restore(saved.subs,sid):null,aMute:!!(saved&&saved.aMute===true),message:saved?"Proyecto recuperado.":""};
     }
     if(e.savedRev===undefined) e.savedRev=e.rev;
     // Which tracks the next cut touches (the icon beside each track switches it): the original at first.
@@ -392,7 +424,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
     const btn=(key,label,fn,disabled=false,opts={})=>control(ui,{key,dia:26,...opts,...icon(key==="mute"&&c.muted?"unmute":key==="voice-mute"&&x.voice&&x.voice.muted?"voice-unmute":key==="cover-mute"&&x.cover&&x.cover.muted?"cover-unmute":key==="play-edit"&&x.play?"stop":key==="more-tools"&&x.more?"collapse":key),size:"small",disabled:x.busy||disabled,onPress:()=>{if(!disabled)run(fn);}});
     const pieces=tr=>{const l=track.items(tr);return l.length+(l.length===1?" fragmento":" fragmentos")+" · empieza "+clock(track.span(l).off/1000);};
     const row=children=>ui.row({w,gap:5,wrap:true,align:"center"},children);
-    const big={dia:26},arrow={inline:true},PITCH=104,sep=sepMute(x);
+    const big={dia:26},arrow={inline:true},PITCH=104,sep=origMute(x);
     const count=Math.max(1,Math.floor((w-130)/PITCH)),first=Math.min(Math.max(0,i-Math.floor(count/2)),Math.max(0,n-count));
     const tiles=m.clips.slice(first,first+count).map((clip,k)=>{
       const j=first+k;
@@ -490,7 +522,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
           ...(noteEditor?[btn("note","Nota",toggleNote,false,big)]:[]),
           ...(x.voice?[]:[btn("voice-add","Audio",()=>V.add(x,Math.round(video.State(v).time*1000)),false,big)]),
           ...(x.cover?[]:[btn("cover-add","Video encima",()=>C.add(x,Math.round(video.State(v).time*1000)),false,big)]),
-          ...(!x.voice?[btn("audio-split","Separar audio",()=>V.separate(x),false,big)]:(x.voice.separated||x.voice.swap)?[btn("audio-join",x.voice.swap?"Volver al audio original":"Juntar audio",()=>{V.remove(x);video.SetMuted(x.v,false);},false,big)]:[]),
+          ...(!x.voice?[btn("audio-split","Separar audio",()=>V.separate(x),false,big)]:(x.voice.separated||x.voice.swap)?[btn("audio-join",x.voice.swap?"Volver al audio original":"Juntar audio",()=>{V.remove(x);x.aMute=false;video.SetMuted(x.v,false);syncSep(x);},false,big)]:[]),
           ui.box({key:"dock-gap",grow:1,h:1}),
           ...(x.output?[btn("folder","Ver carpeta",()=>get("System").Reveal(dir+"/"+x.output),false,big)]:[]),
           btn("export","Exportar",()=>exportCopy(x),false,{dia:26,solid:true}),
@@ -555,7 +587,7 @@ exports.create=({ui,get,text,clock,refresh,rate=()=>1,note:noteEditor=null})=>{
     e.sel={t,k:tr.sel};refresh();
     return true;
   }
-  return {draw,reset,command,stop,resume,pick,toggleTarget,pickPiece,clearPiece,movePiece,
+  return {draw,reset,command,stop,resume,pick,toggleTarget,muteMarks,toggleMute,pickPiece,clearPiece,movePiece,
     targets:()=>e&&e.targets||null,
     sel:()=>{const s=e&&e.sel,tr=s&&(s.t==="cover"?e.cover:e.voice);return tr&&track.items(tr)[s.k]?s:null;},shortcut:k=>{if(e&&e.shortcut)e.shortcut(k);},model:()=>e&&e.m,voice:()=>e&&e.voice&&e.voice.env?e.voice:null,
     cover:()=>e&&e.cover||null,

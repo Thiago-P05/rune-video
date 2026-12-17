@@ -1,6 +1,6 @@
 const {props:icon,control,back}=require("./buttons");
 const track=require("./track");
-const G=28; // left gutter: the icon of each track
+const G=50; // left gutter: the icon of each track and, beside it, the speaker of the audio tracks
 const {peak}=require("./voice");
 // One bounded page per zoom level; no full-resolution decode of a long recording.
 const levels=[6000,30000,120000];
@@ -251,7 +251,19 @@ exports.create=({get,ui,text,refresh,clock})=>{
         onPress:()=>{if(live()){trim.toggleTarget&&trim.toggleTarget(key);back();}}},
         [ui.icon(icon,{size:16,color:on?white:dim})]);
     };
-    const layers=[lane(0,T_VID,48),lane(1,T_AUD,31),grid2("subs-track",T_SUBS),grid2("cover-track",T_COV),grid2("voice-track",vt),
+    // The speaker of each audio track: white = it is playing, grey with a cross = muted. A muted track is also dimmed.
+    const mm=trim.muteMarks&&trim.muteMarks();
+    const speaker=(key,top,h,label,has)=>{
+      if(!mm||!has) return null;
+      const off=mm[key];
+      return ui.box({key:"speaker-"+key,role:"button",focusable:false,label:label+(off?" · silenciada":" · suena"),
+        help:label+(off?" · silenciada: tocá para que suene":" · suena: tocá para silenciarla"),
+        pin:{left:27,top:top+Math.round((h-22)/2)},w:20,h:22,radius:7,center:true,hover:"surface-2",press:"surface-3",hoverTransition:"default",
+        onPress:()=>{if(live()){trim.toggleMute&&trim.toggleMute(key);back();}}},
+        [ui.icon(off?"ed-voice-mute":"ed-voice-unmute",{size:15,color:off?dim:white})]);
+    };
+    const layers=[lane(0,T_VID,48),lane(1,T_AUD,31),
+      ...(mm&&mm.a1?[ui.box({key:"a1-muted",pin:{left:G,top:T_AUD},w:width,h:31,radius:10,fill:ui.hex("#14141ab8")})]:[]),grid2("subs-track",T_SUBS),grid2("cover-track",T_COV),grid2("voice-track",vt),
       ui.box({key:"badge-text",pin:{left:3,top:T_SUBS+4},w:22,h:22,radius:7,center:true,role:"button",focusable:false,label:"Subtítulos",
         help:sub?"Subtítulos · "+sub.name:"Subtítulos · tocá para cargar la transcripción",hover:"surface-2",press:"surface-3",hoverTransition:"default",
         onPress:()=>{if(live()&&!sub){trim.addSubs&&trim.addSubs();back();}}},[ui.icon("ed-track-text",{size:16,color:sub?(sub.visible?white:dim):dim})])];
@@ -368,6 +380,7 @@ exports.create=({get,ui,text,refresh,clock})=>{
     // The track icons sit above the surface so they take their own presses.
     layers.push(toggle("v2","ed-track-video",T_COV,30,"V2 · Video encima"),toggle("v1","ed-track-video",T_VID,48,"V1 · Video original"),
       toggle("a1","ed-track-audio",T_AUD,31,"A1 · Audio original"),toggle("a2","ed-track-audio",vt,30,"A2 · Audio extra"));
+    for(const s of [speaker("v2",T_COV,30,"V2 · Sonido del video encima",mm&&mm.hasV2),speaker("a1",T_AUD,31,"A1 · Audio original",!!mm),speaker("a2",vt,30,"A2 · Audio extra",mm&&mm.hasA2)]) if(s) layers.push(s);
     const room=Math.max(1,maxFrom);
     const thumbLen=Math.min(width,Math.max(28,Math.round(width*span/total)));
     const scrollable=total>span && width>thumbLen;

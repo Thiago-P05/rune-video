@@ -119,5 +119,6 @@ La herramienta `edit_montage` (siempre con `inspect` primero y reenviando `file`
 - `add_audio` con `source` (ruta relativa del proyecto): pone un audio ya existente en la pista de audio extra desde `start` ms (0 por defecto). Por defecto silencia el sonido original del video (audio mejorado); con `replace_original:false` se mezcla. Con `replace:true` cambia el audio que ya hubiera.
 - `add_video` con `source`: lo mismo para un video que va encima.
 - `remove_audio` / `remove_video`: los quitan (el sonido original vuelve).
+- `mute_track` con `track` (`original`, `audio` o `video`) y `muted` (verdadero por defecto): silencia o activa el sonido de una pista, para comparar el original con la versión mejorada.
 
 `inspect` ahora informa `audio`, `videoOnTop`, `busy` y `message`. Si la carga tarda más de 30 s, la herramienta falla por tiempo pero sigue: revisar con `inspect`.
